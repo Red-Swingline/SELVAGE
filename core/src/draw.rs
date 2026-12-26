@@ -90,6 +90,33 @@ fn blade(f: &mut Frame, x: f32, y: f32, angle: f32, long: f32, wide: f32, c: Col
     f.quad([p(-long * 0.35, 0.0), p(long * 0.1, -wide), p(long, 0.0), p(long * 0.1, wide)], [dim, dim, c, c]);
 }
 
+const WORDS: [&str; 5] = ["MOVE", "DASH", "PULSE", "SNEAK", "PAUSE"];
+const PRINT: f32 = 3.6;
+
+fn wide(s: &str) -> f32 {
+    s.len() as f32 * PRINT * 3.1 - PRINT * 1.1
+}
+
+fn button_wide(cap: &str, word: &str) -> f32 {
+    wide(cap).max(12.0) + 18.0 + 11.0 + wide(word)
+}
+
+/// A button and what it does, starting at `x`.
+fn button(f: &mut Frame, cap: &str, word: &str, x: f32, y: f32, lit: bool, v: f32) {
+    let c = if lit { GOLD } else { WHITE }.alpha(v);
+    let st = Style { size: PRINT, weight: 1.1, color: c, fray: 0.0, time: 0.0 };
+    let w = wide(cap).max(12.0) + 18.0;
+    let (l, t, r, b) = (x, y - 8.0, x + w, y + PRINT * 4.0 + 8.0);
+    f.blend(false);
+    // A patch, tacked down at the corners.
+    f.quad([(l, t), (r, t), (r, b), (l, b)], [c.alpha(v * if lit { 0.3 } else { 0.1 }); 4]);
+    for (a, z) in [((l + 3.0, t), (r - 3.0, t)), ((r, t + 3.0), (r, b - 3.0)), ((r - 3.0, b), (l + 3.0, b)), ((l, b - 3.0), (l, t + 3.0))] {
+        f.line(a, z, 0.9, 0.9, c, c);
+    }
+    text(f, cap, x + w / 2.0, y, &st);
+    text(f, word, x + w + 11.0 + wide(word) / 2.0, y, &Style { color: c.alpha(v * if lit { 1.0 } else { 0.8 }), ..st });
+}
+
 impl Game {
     /// Faint things that show from afar. With the torch out, they don't.
     fn faint(&self, v: f32) -> f32 {
@@ -468,6 +495,9 @@ impl Game {
         }
         if self.scene == Scene::Play {
             self.draw_wick(f);
+            if self.room == 0 {
+                self.draw_lesson(f);
+            }
         }
     }
 
@@ -928,41 +958,42 @@ impl Game {
         self.draw_sparks_and_waves(f);
     }
 
-    /// One quiet row naming the buttons. Each lights up as you press it.
-    fn draw_controls(&self, f: &mut Frame, v: f32) {
-        let i = &self.last;
-        let moving = length(i.move_x, i.move_y) > 0.2;
-        let caps = match i.device {
+    /// What the five buttons are called on whatever is being held.
+    fn caps(&self) -> [&'static str; 5] {
+        match self.last.device {
             crate::SWITCH => ["STICK", "A", "B", "L", "+"],
             crate::GAMEPAD => ["STICK", "A", "B", "LB", "START"],
             _ => ["WASD", "SPACE", "E", "SHIFT", "ESC"],
-        };
-        let words = ["MOVE", "DASH", "PULSE", "SNEAK", "PAUSE"];
-        let down = [moving, i.dash != 0, i.pulse != 0, i.sneak != 0, i.pause != 0];
-        const SIZE: f32 = 3.6;
-        const STEP: f32 = SIZE * 3.1;
-        const PAD: f32 = 9.0;
-        let wide = |s: &str| s.len() as f32 * STEP - SIZE * 1.1;
-        let cap_wide = |s: &str| wide(s).max(12.0) + PAD * 2.0;
-        let (gap, between) = (11.0, 38.0);
-        let total: f32 = (0..5).map(|k| cap_wide(caps[k]) + gap + wide(words[k])).sum::<f32>() + between * 4.0;
-        let (mut x, y) = ((WIDTH - total) / 2.0, 684.0);
-        f.blend(false);
-        for k in 0..5 {
-            let c = if down[k] { GOLD } else { WHITE.alpha(v) };
-            let st = Style { size: SIZE, weight: 1.1, color: c, fray: 0.0, time: 0.0 };
-            let w = cap_wide(caps[k]);
-            let (l, t, r, b) = (x, y - 8.0, x + w, y + SIZE * 4.0 + 8.0);
-            // A patch, tacked down at the corners.
-            f.quad([(l, t), (r, t), (r, b), (l, b)], [c.alpha(if down[k] { 0.3 } else { 0.07 }); 4]);
-            for (a, z) in [((l + 3.0, t), (r - 3.0, t)), ((r, t + 3.0), (r, b - 3.0)), ((r - 3.0, b), (l + 3.0, b)), ((l, b - 3.0), (l, t + 3.0))] {
-                f.line(a, z, 0.9, 0.9, c, c);
-            }
-            text(f, caps[k], x + w / 2.0, y, &st);
-            x += w + gap;
-            text(f, words[k], x + wide(words[k]) / 2.0, y, &Style { color: c.alpha(if down[k] { 1.0 } else { v * 0.8 }), ..st });
-            x += wide(words[k]) + between;
         }
+    }
+
+    /// One quiet row naming the buttons. Each lights up as you press it.
+    fn draw_controls(&self, f: &mut Frame, v: f32) {
+        let i = &self.last;
+        let down = [length(i.move_x, i.move_y) > 0.2, i.dash != 0, i.pulse != 0, i.sneak != 0, i.pause != 0];
+        let caps = self.caps();
+        const BETWEEN: f32 = 38.0;
+        let total: f32 = (0..5).map(|k| button_wide(caps[k], WORDS[k])).sum::<f32>() + BETWEEN * 4.0;
+        let mut x = (WIDTH - total) / 2.0;
+        for k in 0..5 {
+            button(f, caps[k], WORDS[k], x, 684.0, down[k], v);
+            x += button_wide(caps[k], WORDS[k]) + BETWEEN;
+        }
+    }
+
+    /// In the first room: the next thing to try, over your head.
+    fn draw_lesson(&self, f: &mut Frame) {
+        let glowing = self.learned.1 > 0.0;
+        let Some(k) = (if glowing { Some(self.learned.0) } else { self.lesson() }) else { return };
+        let v = if glowing { (self.learned.1 / 0.3).min(1.0) } else { (-self.learned.1 / 0.3).clamp(0.0, 1.0).min((self.room_time - 0.4).clamp(0.0, 1.0)) };
+        let cap = self.caps()[k];
+        let wide = button_wide(cap, WORDS[k]);
+        let x = (self.p.x - wide / 2.0).clamp(24.0, WIDTH - 24.0 - wide);
+        // Below you when there is no room above.
+        let y = if self.p.y < 120.0 { self.p.y + 48.0 } else { self.p.y - 70.0 } + sinf(self.time * 2.4) * 2.0;
+        f.blend(false);
+        f.quad([(x - 12.0, y - 14.0), (x + wide + 12.0, y - 14.0), (x + wide + 12.0, y + 29.0), (x - 12.0, y + 29.0)], [DARK.alpha(0.75 * v); 4]);
+        button(f, cap, WORDS[k], x, y, glowing, v);
     }
 
     fn draw_ending(&self, f: &mut Frame, mend: bool, t: f32) {

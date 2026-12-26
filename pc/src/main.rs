@@ -152,6 +152,19 @@ fn shots(canvas: &mut WindowCanvas, dir: &str) -> Result<(), String> {
         run(&mut game, 28, go);
         snap(&mut game, &format!("room{room}b"))?;
     }
+    // The first room, showing each button for each kind of controller.
+    for device in 0..3 {
+        let mut game = Game::new(None);
+        game.start(0);
+        let hold = |i: Input| Input { device, ..i };
+        let walk = Input { move_x: 0.5, ..Default::default() };
+        for (n, i) in [walk, Input { dash: 1, ..walk }, Input { pulse: 1, ..Default::default() }, Input { sneak: 1, ..walk }].into_iter().enumerate() {
+            run(&mut game, 65, hold(Input::default()));
+            snap(&mut game, &format!("first{device}{n}"))?;
+            run(&mut game, 36, hold(i));
+        }
+        snap(&mut game, &format!("first{device}4"))?;
+    }
     // The boss halfway: aiming, then stuck with its cuts behind it.
     let mut game = Game::new(None);
     game.start(10);

@@ -227,6 +227,13 @@ pub struct Game {
     held: [bool; 3],
     /// The latest input, for showing the controls.
     last: Input,
+    /// Buttons tried in the first room, one bit each: move, dash, pulse, sneak.
+    /// Kept until the game closes, so nobody is taught twice.
+    tried: u8,
+    /// Seconds spent walking, and sneaking.
+    practice: [f32; 2],
+    /// The last one learned, and how long it still glows.
+    learned: (usize, f32),
     rng: u32,
     /// Tests only: take no damage.
     immortal: bool,
@@ -337,6 +344,9 @@ impl Game {
             pending: 0.0,
             held: [false; 3],
             last: Input::default(),
+            tried: 0,
+            practice: [0.0; 2],
+            learned: (0, 0.0),
             rng: 0x9E37_79B9,
             immortal: false,
             #[cfg(test)]
@@ -979,6 +989,9 @@ impl Game {
             }
         }
         if self.scene == Scene::Play {
+            if self.room == 0 {
+                self.step_lesson(length(mx, my) > 0.0, sneak);
+            }
             self.step_flame(length(mx, my) > 0.0);
             self.step_echoes();
             self.step_foes();
@@ -1084,6 +1097,29 @@ impl Game {
         }
         self.trail.rotate_right(1);
         self.trail[0] = (nx, ny);
+    }
+
+    /// The first room is empty so that you can find your hands.
+    fn step_lesson(&mut self, moving: bool, sneak: bool) {
+        self.learned.1 -= STEP;
+        if moving {
+            self.practice[sneak as usize] += STEP;
+        }
+        let did = [self.practice[0] > 0.5, self.flags & DASHED != 0, self.flags & PULSED != 0, self.practice[1] > 0.5];
+        for (i, _) in did.iter().enumerate().filter(|(_, d)| **d) {
+            // Only what is being asked for glows; the rest just counts.
+            if self.tried & 1 << i == 0 {
+                if self.lesson() == Some(i) {
+                    self.learned = (i, 0.6);
+                }
+                self.tried |= 1 << i;
+            }
+        }
+    }
+
+    /// Which button to show now, if any are still untried.
+    fn lesson(&self) -> Option<usize> {
+        (0..4).find(|i| self.tried & 1 << i == 0)
     }
 
     /// Stand still too long and you go out.

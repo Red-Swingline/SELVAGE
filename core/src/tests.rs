@@ -956,3 +956,27 @@ fn the_title_names_the_controls_for_what_you_hold() {
     assert!(keys != switch && pad != switch);
     assert!("WASD SPACE SHIFT ESC STICK LB START +".chars().all(font::supported));
 }
+
+#[test]
+fn the_first_room_asks_for_each_button_once() {
+    for device in [KEYBOARD, GAMEPAD, SWITCH] {
+        let mut g = Game::new(None);
+        g.start(0);
+        let mut hold = |g: &mut Game, i: Input, frames: usize| {
+            for _ in 0..frames {
+                g.update(FRAME, &Input { device, ..i });
+                g.draw();
+            }
+        };
+        let walk = Input { move_x: 0.6, ..Default::default() };
+        for (step, input) in [walk, Input { dash: 1, ..Default::default() }, Input { pulse: 1, ..Default::default() }, Input { sneak: 1, ..walk }].into_iter().enumerate() {
+            assert_eq!(g.lesson(), Some(step));
+            hold(&mut g, input, 40);
+            hold(&mut g, Input::default(), 2);
+        }
+        assert_eq!(g.lesson(), None);
+        // Dying does not send you back to school.
+        g.start(0);
+        assert_eq!(g.lesson(), None);
+    }
+}
