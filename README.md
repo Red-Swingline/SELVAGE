@@ -1,5 +1,24 @@
 # SELVAGE
 
+![SELVAGE title screen: a small lit square between two tears, MEND and CUT](docs/title.png)
+
+*You were part of something. You tore yourself loose.*
+
+A small, free horror game about a loose thread. The dark can be touched, your
+light is your life, and everyone you have been walks beside you. One life. No
+tutorial. For PC and Nintendo Switch homebrew.
+
+![Giant scissors line up and cut across the room](docs/shears.gif)
+
+| | |
+|---|---|
+| ![A wall of dark with eyes in it chases the player](docs/tide.png) | ![Two long blades turn like clock hands](docs/hours.png) |
+| **Run.** | **Loud noise turns them back.** |
+| ![A pulse lights the room and leaves a husk behind](docs/husk.png) | ![Three knots with beads hold the exit shut](docs/count.png) |
+| **Leave one behind. You always do.** | **Count fast.** |
+| ![The light is out and eyes close in](docs/dark.png) | ![The scissors aim along a red line over earlier cuts](docs/shears.png) |
+| **Don't stand still.** | **These are what I used.** |
+
 You are a loose stitch in a cloth that is coming apart. It is dark. You get one
 life at a time.
 
@@ -58,3 +77,10 @@ Image 2.6). The code was written with Claude. Look at the paintings with
 - `core/`: the whole game as `no_std` Rust: rules, visuals, synth, saves.
   Rooms are plain data in `rooms.rs`.
 - `pc/`: Rust + SDL2 shell. `ffi/` + `switch/`: C interface and Switch shell.
+
+## Screenshots
+
+The pictures above are the real game, played by the test bot. To make more:
+`TAPES=/some/dir cargo test -p game-core tapes -- --ignored` records its button
+presses, and `selvage --play TAPE ROOM DIR FROM TO EVERY` plays them back in the
+window and saves stills.

@@ -268,6 +268,37 @@ fn main() -> Result<(), String> {
     if let Some(q) = &queue {
         q.resume();
     }
+    // `--play TAPE ROOM DIR FROM TO EVERY [--cut]` plays recorded presses and
+    // keeps a still of every EVERYth frame between FROM and TO.
+    if args.get(1).map(String::as_str) == Some("--play") {
+        let num = |i: usize| args.get(i).and_then(|n| n.parse::<usize>().ok()).ok_or("bad arguments");
+        let (room, dir, from, to, every) = (num(3)?, args.get(4).ok_or("where to?")?, num(5)?, num(6)?, num(7)?.max(1));
+        let tape = std::fs::read_to_string(&args[2]).map_err(|e| e.to_string())?;
+        let mut art = Painting::NONE;
+        let mut game = Game::new(None);
+        game.cut = args.iter().any(|a| a == "--cut");
+        game.start(room);
+        for (i, line) in tape.lines().enumerate().take(to + 1) {
+            let n: Vec<f32> = line.split(' ').filter_map(|n| n.parse().ok()).collect();
+            let [x, y, dash, pulse, sneak] = n[..] else { return Err("bad tape".into()) };
+            game.update(1.0 / 60.0, &Input { move_x: x, move_y: y, dash: dash as u32, pulse: pulse as u32, sneak: sneak as u32, pause: 0 });
+            let keep = i >= from && (i - from) % every == 0;
+            if !keep && i % 6 != 0 {
+                continue;
+            }
+            for _ in events.poll_iter() {}
+            game.draw();
+            present(&mut canvas, &game.frame, &mut art)?;
+            if keep {
+                let (w, h) = canvas.output_size()?;
+                let mut px = canvas.read_pixels(None, PixelFormatEnum::RGB24)?;
+                sdl2::surface::Surface::from_data(&mut px, w, h, w * 3, PixelFormatEnum::RGB24)?.save_bmp(format!("{dir}/{i:05}.bmp"))?;
+            }
+            canvas.present();
+        }
+        return Ok(());
+    }
+
     let mut art = Painting::NONE;
     let mut sound = Vec::new();
     sdl.mouse().show_cursor(false);

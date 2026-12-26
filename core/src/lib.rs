@@ -223,6 +223,8 @@ pub struct Game {
     rng: u32,
     /// Tests only: take no damage.
     immortal: bool,
+    #[cfg(test)]
+    tape: Vec<Input>,
 }
 
 fn length(x: f32, y: f32) -> f32 {
@@ -329,6 +331,8 @@ impl Game {
             held: [false; 3],
             rng: 0x9E37_79B9,
             immortal: false,
+            #[cfg(test)]
+            tape: Vec::new(),
         };
         g.to_title();
         g
@@ -708,6 +712,8 @@ impl Game {
     // ---- time ----
 
     pub fn update(&mut self, dt: f32, input: &Input) {
+        #[cfg(test)]
+        self.tape.push(*input);
         let now = [input.dash != 0, input.pulse != 0, input.pause != 0];
         let hit = [now[0] && !self.held[0], now[1] && !self.held[1], now[2] && !self.held[2]];
         self.held = now;

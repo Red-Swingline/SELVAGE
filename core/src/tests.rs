@@ -890,3 +890,55 @@ fn chaos_e() {
 fn chaos_f() {
     chaos(20..24);
 }
+
+/// Plays rooms for real, no immortality, and saves the button presses for the
+/// PC build's `--play`: `TAPES=dir cargo test -p game-core tapes -- --ignored`
+#[test]
+#[ignore]
+fn tapes() {
+    let dir = std::env::var("TAPES").expect("TAPES=dir");
+    let keep = |g: &Game, name: &str| {
+        let line = |i: &Input| format!("{} {} {} {} {}\n", i.move_x, i.move_y, i.dash, i.pulse, i.sneak);
+        std::fs::write(format!("{dir}/{name}"), g.tape.iter().map(line).collect::<String>()).unwrap();
+        println!("{name}: {} frames, room {}, {:?}, light {}", g.tape.len(), g.room, g.scene, g.p.light);
+    };
+    for room in [1, 2, 5, 7, 8, 9, 10, 11, 13, 14, 15, 18, 19] {
+        let mut g = Game::new(None);
+        g.cut = room % 2 == 0;
+        g.start(room);
+        let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| solve(&mut g)));
+        println!("{end:?}");
+        keep(&g, &format!("{room}"));
+    }
+    // Rooms with holes want leaping: run right, dash at every edge.
+    for room in [4, 16, 21] {
+        let mut g = Game::new(None);
+        g.start(room);
+        for i in 0..700 {
+            let edge = g.hole(g.p.x + 34.0, g.p.y) && !g.hole(g.p.x, g.p.y);
+            let wall = g.box_blocked(g.p.x + 20.0, g.p.y, HALF);
+            let bob = if wall { if (i / 90) % 2 == 0 { 1.0 } else { -1.0 } } else { 0.0 };
+            g.update(FRAME, &Input { move_x: 1.0, move_y: bob, dash: (edge && g.p.dash_wait <= 0.0) as u32, pulse: (i % 150 == 20) as u32, ..Default::default() });
+            if g.room != room {
+                break;
+            }
+        }
+        keep(&g, &format!("{room}"));
+    }
+    // Two lives given to the dark, then a third in their company.
+    let mut g = Game::new(None);
+    g.start(0);
+    for life in 0..3 {
+        for i in 0..170 {
+            let a = i as f32 * 0.02 + life as f32;
+            g.update(FRAME, &Input { move_x: 0.75 + 0.2 * cosf(a), move_y: sinf(a * 2.0) * (life as f32 - 0.6), pulse: (i == 60 + life * 12) as u32, ..Default::default() });
+        }
+        while life < 2 && g.save.lives == life as u32 {
+            g.update(FRAME, &Input::default());
+        }
+        while matches!(g.scene, Scene::Dying(_)) {
+            g.update(FRAME, &Input::default());
+        }
+    }
+    keep(&g, "0");
+}
