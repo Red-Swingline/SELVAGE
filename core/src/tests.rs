@@ -686,6 +686,7 @@ fn death_restarts_and_leaves_an_echo() {
         g.update(FRAME, &Input { move_x: 1.0, pulse: (i == 40) as u32, ..Default::default() });
     }
     let fell = g.position();
+    g.cap = QUARTER;
     g.hurt(500.0, (0.0, 0.0));
     assert!(matches!(g.scene, Scene::Dying(_)) && g.save_dirty);
     assert!(g.save.first.is_some() && g.save.lives == 1);
@@ -714,6 +715,7 @@ fn only_three_echoes_follow_but_the_first_is_kept() {
         for _ in 0..20 + i * 5 {
             g.update(FRAME, &Input { move_x: 1.0, ..Default::default() });
         }
+        g.cap = QUARTER;
         g.hurt(500.0, (0.0, 0.0));
     }
     assert_eq!(g.save.recent.len(), 3);
@@ -925,6 +927,7 @@ fn tapes() {
         }
         keep(&g, &format!("{room}"));
     }
+    keep(&stroll(), "calm4");
     // Two lives given to the dark, then a third in their company.
     let mut g = Game::new(None);
     g.start(0);
@@ -962,7 +965,7 @@ fn the_first_room_asks_for_each_button_once() {
     for device in [KEYBOARD, GAMEPAD, SWITCH] {
         let mut g = Game::new(None);
         g.start(0);
-        let mut hold = |g: &mut Game, i: Input, frames: usize| {
+        let hold = |g: &mut Game, i: Input, frames: usize| {
             for _ in 0..frames {
                 g.update(FRAME, &Input { device, ..i });
                 g.draw();
@@ -979,4 +982,72 @@ fn the_first_room_asks_for_each_button_once() {
         g.start(0);
         assert_eq!(g.lesson(), None);
     }
+}
+
+/// The room where the floor goes, at an ordinary pace: one long S, two pulses,
+/// two dashes. No tricks, and nobody is immortal.
+fn stroll() -> Game {
+    let mut g = Game::new(None);
+    g.cut = true;
+    g.start(4);
+    idle(&mut g, 90);
+    // Where to run (in tiles), then what to press on arriving.
+    let steps = [(8.2, 5.0, 'd'), (15.0, 5.0, 'p'), (17.4, 6.2, ' '), (18.0, 10.6, ' '), (23.0, 11.0, ' '), (24.6, 15.0, 'p'), (26.6, 14.6, ' '), (27.2, 11.4, 'd'), (36.0, 11.0, ' ')];
+    for (tx, ty, then) in steps {
+        let to = (tx * TILE, ty * TILE + TOP);
+        for _ in 0..240 {
+            let (dx, dy) = (to.0 - g.p.x, to.1 - g.p.y);
+            let far = length(dx, dy);
+            if far < 14.0 || g.room != 4 {
+                break;
+            }
+            g.update(FRAME, &Input { move_x: dx / far, move_y: dy / far, device: SWITCH, ..Default::default() });
+        }
+        for _ in 0..if then == ' ' { 0 } else { 8 } {
+            g.update(FRAME, &Input { move_x: 1.0, dash: (then == 'd') as u32, pulse: (then == 'p') as u32, device: SWITCH, ..Default::default() });
+        }
+    }
+    g
+}
+
+#[test]
+fn the_breaking_floor_can_be_crossed_calmly() {
+    let g = stroll();
+    println!("{} frames, room {}, light {}, at {} {}, knots {}", g.tape.len(), g.room, g.p.light, g.p.x / TILE, g.p.y / TILE, g.knots.len());
+    assert_eq!(g.room, 5);
+    assert_eq!(g.save.lives, 0);
+}
+
+#[test]
+fn a_fall_costs_a_quarter_and_the_fourth_ends_the_life() {
+    let mut g = Game::new(None);
+    g.start(0);
+    // Walk into the second room, so that a fall there is told from a fresh start.
+    idle(&mut g, 30);
+    g.enter(1);
+    let rooms = g.life.rooms.len();
+    for left in [75.0, 50.0, 25.0] {
+        idle(&mut g, 70);
+        g.knots.clear();
+        g.hurt(500.0, (0.0, 0.0));
+        assert!(matches!(g.scene, Scene::Dying(_)));
+        idle(&mut g, 100);
+        // The same room, whole again, with a shorter thread and yourself for company.
+        assert_eq!((g.scene, g.room, g.cap, g.knots.len()), (Scene::Play, 1, left, ALL[1].knots.len()));
+        assert!(g.p.light <= left && g.p.light > left - 3.0, "{}", g.p.light);
+        assert!(!g.echoes.is_empty());
+        assert_eq!((g.life.rooms.len(), g.save.lives, g.save.first.is_some()), (rooms, 0, false));
+        // Light found on the way does not mend it.
+        g.motes.push(Mote { x: g.p.x, y: g.p.y, light: 90.0 });
+        idle(&mut g, 2);
+        assert_eq!(g.p.light, left);
+        g.p.safe = 0.0;
+    }
+    assert!(Save::from_bytes(&g.save.to_bytes()).is_some_and(|s| s == g.save));
+    g.hurt(500.0, (0.0, 0.0));
+    idle(&mut g, 60 * 3);
+    assert_eq!((g.scene, g.room, g.cap, g.save.lives), (Scene::Play, 0, FULL, 1));
+    assert_eq!(g.save.first.as_ref().map(|l| l.rooms.len()), Some(rooms));
+    // Those who only fell wait in the room where they did.
+    assert_eq!(g.echoes.len(), 1);
 }

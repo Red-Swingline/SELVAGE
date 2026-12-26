@@ -152,6 +152,19 @@ fn shots(canvas: &mut WindowCanvas, dir: &str) -> Result<(), String> {
         run(&mut game, 28, go);
         snap(&mut game, &format!("room{room}b"))?;
     }
+    // Caught by the dark, again and again, on a shorter thread each time.
+    let mut game = Game::new(None);
+    game.start(9);
+    for fall in 1..=3 {
+        while !matches!(game.scene, game_core::Scene::Dying(_)) {
+            run(&mut game, 1, Input::default());
+        }
+        while matches!(game.scene, game_core::Scene::Dying(_)) {
+            run(&mut game, 1, Input::default());
+        }
+        run(&mut game, 45, Input::default());
+        snap(&mut game, &format!("again{fall}"))?;
+    }
     // The first room, showing each button for each kind of controller.
     for device in 0..3 {
         let mut game = Game::new(None);
@@ -304,6 +317,44 @@ fn main() -> Result<(), String> {
     if let Some(q) = &queue {
         q.resume();
     }
+    // `--watch TAPE ROOM [--cut]` plays recorded presses at their own pace,
+    // then at half speed, over and over until the window is closed.
+    if args.get(1).map(String::as_str) == Some("--watch") {
+        let room = args.get(3).and_then(|n| n.parse::<usize>().ok()).ok_or("which room?")?;
+        let tape = std::fs::read_to_string(args.get(2).ok_or("which tape?")?).map_err(|e| e.to_string())?;
+        let mut presses = Vec::new();
+        for line in tape.lines() {
+            let n: Vec<f32> = line.split(' ').filter_map(|n| n.parse().ok()).collect();
+            let [x, y, dash, pulse, sneak] = n[..] else { return Err("bad tape".into()) };
+            presses.push(Input { move_x: x, move_y: y, dash: dash as u32, pulse: pulse as u32, sneak: sneak as u32, device: game_core::SWITCH, ..Default::default() });
+        }
+        let (mut art, mut sound) = (Painting::NONE, Vec::new());
+        for pace in [1u32, 2].into_iter().cycle() {
+            let mut game = Game::new(None);
+            game.cut = args.iter().any(|a| a == "--cut");
+            game.show_hands = true;
+            game.start(room);
+            let mut next = Instant::now();
+            // A moment to look around, the run, and a moment after.
+            let rest = Input { device: game_core::SWITCH, ..Default::default() };
+            for i in presses.iter().chain(std::iter::repeat_n(&rest, 60)) {
+                game.update(1.0 / 60.0, i);
+                for _ in 0..pace {
+                    if events.poll_iter().any(|e| matches!(e, Event::Quit { .. } | Event::KeyDown { scancode: Some(Scancode::Escape), .. })) {
+                        return Ok(());
+                    }
+                    if let Some(q) = &queue {
+                        feed(q, &mut game, &mut sound)?;
+                    }
+                    game.draw();
+                    present(&mut canvas, &game.frame, &mut art)?;
+                    canvas.present();
+                    next += std::time::Duration::from_nanos(16_666_667);
+                    std::thread::sleep(next.saturating_duration_since(Instant::now()));
+                }
+            }
+        }
+    }
     // `--play TAPE ROOM DIR FROM TO EVERY [--cut]` plays recorded presses and
     // keeps a still of every EVERYth frame between FROM and TO.
     if args.get(1).map(String::as_str) == Some("--play") {
@@ -313,6 +364,7 @@ fn main() -> Result<(), String> {
         let mut art = Painting::NONE;
         let mut game = Game::new(None);
         game.cut = args.iter().any(|a| a == "--cut");
+        game.show_hands = args.iter().any(|a| a == "--hands");
         game.start(room);
         for (i, line) in tape.lines().enumerate().take(to + 1) {
             let n: Vec<f32> = line.split(' ').filter_map(|n| n.parse().ok()).collect();

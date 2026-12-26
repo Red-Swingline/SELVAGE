@@ -51,6 +51,8 @@ const HUSK: f32 = 9.0;
 pub const MEND_AT: (f32, f32) = (330.0, 560.0);
 pub const CUT_AT: (f32, f32) = (950.0, 560.0);
 const FULL: f32 = 100.0;
+/// How much of the thread each fall costs. The last one ends the life.
+const QUARTER: f32 = 25.0;
 const TRAIL: usize = 26;
 const MAX_SPARKS: usize = 300;
 
@@ -175,10 +177,16 @@ pub struct Game {
     pub quit: bool,
     /// The path walked this life: cutter, or mender.
     pub cut: bool,
+    /// Show the buttons during play, to follow someone else's hands.
+    pub show_hands: bool,
     pub synth: Synth,
     pub frame: Frame,
     paused: bool,
     p: Player,
+    /// The most light this life can still hold.
+    cap: f32,
+    /// Seconds left of watching the lost piece drop.
+    lost: f32,
     room: usize,
     life: Life,
     flags: u8,
@@ -273,6 +281,7 @@ impl Game {
             save: save.and_then(Save::from_bytes).unwrap_or_default(),
             save_dirty: false,
             quit: false,
+            show_hands: false,
             cut: false,
             synth: Synth::new(),
             frame: Frame::default(),
@@ -302,6 +311,8 @@ impl Game {
                 dread: 0.0,
                 dazed: 0.0,
             },
+            cap: FULL,
+            lost: 0.0,
             room: 0,
             life: Life::default(),
             flags: 0,
@@ -420,11 +431,25 @@ impl Game {
     pub fn start(&mut self, room: usize) {
         self.scene = Scene::Play;
         self.life = Life::default();
+        self.cap = FULL;
+        self.lost = 0.0;
         // A cutter starts with less, and takes the rest.
         self.p.light = if self.cut { 80.0 } else { FULL };
         self.p.safe = 0.0;
         self.synth.play(Sfx::Bell, 0.0);
         self.enter(room.min(rooms::ALL.len() - 1));
+    }
+
+    /// Get up in the same room, with a shorter thread.
+    fn rise(&mut self) {
+        self.scene = Scene::Play;
+        // The attempt that failed is an echo now, not part of this life.
+        self.life.rooms.pop();
+        self.enter(self.room);
+        self.p.light = self.cap;
+        self.p.safe = 1.0;
+        self.lost = 1.8;
+        self.synth.play(Sfx::Bell, 0.0);
     }
 
     fn enter(&mut self, room: usize) {
@@ -508,17 +533,26 @@ impl Game {
     fn die(&mut self) {
         self.scene = Scene::Dying(0.0);
         self.life.record(self.p.x, self.p.y, self.flags);
-        let life = core::mem::take(&mut self.life);
-        if self.save.first.is_none() {
-            self.save.first = Some(life.clone());
-        }
+        self.cap -= QUARTER;
+        let life = if self.cap > 0.0 {
+            // Only a fall: whoever fell stays behind in this room alone.
+            let mut rooms = vec![Vec::new(); self.room];
+            rooms.push(self.life.rooms.last().cloned().unwrap_or_default());
+            Life { rooms }
+        } else {
+            let life = core::mem::take(&mut self.life);
+            if self.save.first.is_none() {
+                self.save.first = Some(life.clone());
+            }
+            self.save.lives += 1;
+            life
+        };
         if self.save.recent.len() >= life::MAX_RECENT {
             self.save.recent.remove(0);
             // Echo indices refer to `recent`; they fade with the room.
             self.echoes.clear();
         }
         self.save.recent.push(life);
-        self.save.lives += 1;
         self.save_dirty = true;
         self.synth.play(Sfx::Death, pan(self.p.x));
         self.shake = 16.0;
@@ -967,13 +1001,16 @@ impl Game {
         let h = STEP;
         self.time += h;
         self.room_time += h;
+        self.lost -= h;
         self.fade = (self.fade - h * 1.4).max(0.0);
         self.shake *= expf(-7.5 * h);
 
         match &mut self.scene {
             Scene::Dying(t) => {
                 *t += h;
-                if *t > 2.6 {
+                if self.cap > 0.0 && *t > 1.5 {
+                    self.rise();
+                } else if *t > 2.6 {
                     self.start(0);
                 }
             }
@@ -1836,7 +1873,7 @@ impl Game {
             !near
         });
         if got > 0.0 {
-            self.p.light = (self.p.light + got).min(FULL);
+            self.p.light = (self.p.light + got).min(self.cap);
             self.p.flash = 0.8;
             self.burst(me.0, me.1, 12, 200.0, draw::GOLD);
             self.synth.play(Sfx::Mote, pan(me.0));
@@ -1886,7 +1923,7 @@ impl Game {
                     }
                 }
             } else if here {
-                self.p.light = (self.p.light + 8.0).min(FULL);
+                self.p.light = (self.p.light + 8.0).min(self.cap);
                 self.synth.play(Sfx::Seam, 0.0);
                 self.enter(self.room + 1);
             }

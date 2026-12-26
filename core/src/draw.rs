@@ -4,7 +4,7 @@ use crate::font::{text, Style};
 use crate::gfx::{Color, Frame};
 use crate::life::PULSED;
 use crate::rooms::{self, at, COLS, ROWS, TILE, TOP};
-use crate::{length, Game, Scene, Voice, CUT_AT, FULL, HALF, HEIGHT, MEND_AT, PULSE_COST, PULSE_REACH, REACHED, TRAIL, WIDTH, FRAY, KNIT};
+use crate::{length, Game, Scene, Voice, CUT_AT, FULL, QUARTER, HALF, HEIGHT, MEND_AT, PULSE_COST, PULSE_REACH, REACHED, TRAIL, WIDTH, FRAY, KNIT};
 use core::f32::consts::TAU;
 use libm::{cosf, sinf, expf};
 
@@ -149,7 +149,7 @@ impl Game {
         f.blend(false);
         let mut shade = self.fade * self.fade;
         if let Scene::Dying(t) = self.scene {
-            shade = ((t - 1.7) / 0.8).clamp(0.0, 1.0);
+            shade = ((t - if self.cap > 0.0 { 0.8 } else { 1.7 }) / 0.7).clamp(0.0, 1.0);
         }
         if self.paused {
             shade = shade.max(0.78);
@@ -495,6 +495,9 @@ impl Game {
         }
         if self.scene == Scene::Play {
             self.draw_wick(f);
+            if self.show_hands {
+                self.draw_controls(f, 0.7);
+            }
             if self.room == 0 {
                 self.draw_lesson(f);
             }
@@ -703,6 +706,16 @@ impl Game {
         f.blend(false);
         for i in 0..N {
             let (a, b) = (i as f32 / N as f32, (i as f32 + 1.0) / N as f32);
+            if a >= self.cap / FULL - 0.001 {
+                // Gone for good. The piece just lost drops away.
+                if self.lost > 0.0 && a < (self.cap + QUARTER) / FULL {
+                    let k = 1.0 - (self.lost / 1.8).min(1.0);
+                    let down = |p: (f32, f32)| (p.0 + 14.0 * k, p.1 - 26.0 * sinf(k * 3.1) + 60.0 * k * k);
+                    let c = CORAL.alpha(1.0 - k);
+                    f.line(down(at(a)), down(at(b)), 2.4, 2.4, c, c);
+                }
+                continue;
+            }
             if a >= light {
                 f.line(at(a), at(b), 0.7, 0.7, WHITE.alpha(0.12), WHITE.alpha(0.12));
                 continue;
@@ -712,6 +725,14 @@ impl Game {
             let c = if spend { hot.mix(WHITE, 0.45) } else { hot };
             let c = c.alpha(0.25 + 0.65 * ember);
             f.line(at(a), at(b.min(light)), 2.4, 2.4, c, c);
+        }
+        // The end this life has been cut to.
+        if self.cap < FULL {
+            let end = at(self.cap / FULL);
+            for (k, (dx, dy)) in [(9.0, -7.0), (12.0, -1.0), (8.0, 6.0)].into_iter().enumerate() {
+                let sway = sinf(t * 2.0 + k as f32 * 2.1) * 1.5;
+                f.line(end, (end.0 + dx, end.1 + dy + sway), 1.0, 0.5, CORAL.alpha(0.8), CORAL.alpha(0.2));
+            }
         }
         if p.out {
             // How close the spark is to catching.

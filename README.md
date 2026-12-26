@@ -5,7 +5,7 @@
 *You were part of something. You tore yourself loose.*
 
 A small, free horror game about a loose thread. The dark can be touched, your
-light is your life, and everyone you have been walks beside you. One life. No
+light is your life, and everyone you have been walks beside you. No
 tutorial. For PC and Nintendo Switch homebrew.
 
 ![Giant scissors line up and cut across the room](docs/shears.gif)
@@ -66,7 +66,10 @@ Saves: `~/.local/share/selvage/save.bin` on PC, `/switch/selvage/save.bin` on Sw
   light where they died.
 - **The First** is your first life, kept forever, and fights in its rhythm. It
   only bleeds when spent. Ending with CUT makes the winner the next First.
-- Death means room one. No upgrades. Every room must be passable alone; tests
+- **A fall** resets the room and costs a quarter of your thread for good: the most
+  light you can hold goes 100, 75, 50, 25. Whoever fell stays in that room as an
+  echo. The fourth fall is death, and death means room one.
+- No upgrades. Every room must be passable alone; tests
   enforce it.
 
 ## Art
@@ -87,7 +90,8 @@ Image 2.6). The code was written with Claude. Look at the paintings with
 The pictures above are the real game, played by the test bot. To make more:
 `TAPES=/some/dir cargo test -p game-core tapes -- --ignored` records its button
 presses, and `selvage --play TAPE ROOM DIR FROM TO EVERY` plays them back in the
-window and saves stills.
+window and saves stills. `selvage --watch TAPE ROOM` plays them at normal speed,
+then half speed, with the buttons shown.
 
 ## Releases
 
