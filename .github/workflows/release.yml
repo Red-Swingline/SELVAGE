@@ -1,0 +1,33 @@
+# Push a tag like v0.4.0 and this builds and publishes the release.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches the version, and has notes
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          grep -qx "version = \"$v\"" pc/Cargo.toml
+          grep -q "\"$v\"" switch/Makefile
+          test -f "docs/release-$v.md"
+      - name: Test
+        run: cargo test --locked -p game-core
+      - name: Nintendo Switch
+        run: ./build-switch.sh
+      - name: Linux
+        run: ./build-appimage.sh
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          sha256sum selvage.nro SELVAGE-x86_64.AppImage > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" selvage.nro SELVAGE-x86_64.AppImage SHA256SUMS \
+            --verify-tag --title "SELVAGE $v" --notes-file "docs/release-$v.md"

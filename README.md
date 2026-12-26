@@ -19,6 +19,9 @@ tutorial. For PC and Nintendo Switch homebrew.
 | ![The light is out and eyes close in](docs/dark.png) | ![The scissors aim along a red line over earlier cuts](docs/shears.png) |
 | **Don't stand still.** | **These are what I used.** |
 
+**[Download](https://github.com/Red-Swingline/SELVAGE/releases/latest)** for
+Nintendo Switch homebrew (`selvage.nro`) or Linux (`SELVAGE-x86_64.AppImage`).
+
 You are a loose stitch in a cloth that is coming apart. It is dark. You get one
 life at a time.
 
@@ -35,6 +38,7 @@ Nothing in the game explains itself. Spoilers for the design are below.
     cargo test                          # rules, room checks, full playthroughs
     SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy cargo run --release -- --shots shots
     ./build-switch.sh                   # make selvage.nro (needs Docker)
+    ./build-appimage.sh                 # make the Linux AppImage (needs Docker)
 
 Saves: `~/.local/share/selvage/save.bin` on PC, `/switch/selvage/save.bin` on Switch.
 
@@ -84,3 +88,13 @@ The pictures above are the real game, played by the test bot. To make more:
 `TAPES=/some/dir cargo test -p game-core tapes -- --ignored` records its button
 presses, and `selvage --play TAPE ROOM DIR FROM TO EVERY` plays them back in the
 window and saves stills.
+
+## Releases
+
+Set the version in the three `Cargo.toml` files and `switch/Makefile`, write
+`docs/release-VERSION.md`, then push a tag `vVERSION`. GitHub builds the rest.
+
+## License
+
+[GPLv3](LICENSE). Play it, change it, share it; shared versions stay open.
+SDL2, bundled with the downloads, is under the zlib license.

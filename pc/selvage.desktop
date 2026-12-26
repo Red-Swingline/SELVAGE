@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=SELVAGE
+Comment=A small horror game about a loose thread
+Exec=selvage
+Icon=selvage
+Categories=Game;ActionGame;
+Terminal=false

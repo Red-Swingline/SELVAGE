@@ -6,3 +6,4 @@ switch/build/
 *.map
 shots/
 /art/
+*.AppImage
