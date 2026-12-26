@@ -150,6 +150,7 @@ int main(int argc, char **argv) {
             .pulse = (held & (HidNpadButton_B | HidNpadButton_ZR)) != 0,
             .sneak = (held & (HidNpadButton_L | HidNpadButton_ZL)) != 0,
             .pause = (held & HidNpadButton_Plus) != 0,
+            .device = 2,
         };
         if (held & HidNpadButton_Left) in.move_x -= 1;
         if (held & HidNpadButton_Right) in.move_x += 1;

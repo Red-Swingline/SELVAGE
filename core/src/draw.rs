@@ -134,6 +134,7 @@ impl Game {
             let st = |size: f32, color: Color| Style { size, weight: size * 0.14, color, fray: 0.4, time: t };
             text(&mut f, "HELD", WIDTH / 2.0, 250.0, &st(16.0, WHITE));
             text(&mut f, "DASH TO GO ON", WIDTH / 2.0, 390.0, &st(6.0, GOLD));
+            self.draw_controls(&mut f, 0.8);
             text(&mut f, if self.scene == Scene::Title { "PULSE TO LEAVE" } else { "PULSE TO LET GO. THIS LIFE WILL NOT BE KEPT" }, WIDTH / 2.0, 440.0, &st(6.0, CORAL));
         }
         self.frame = f;
@@ -922,8 +923,46 @@ impl Game {
             let c = if self.save.seen >> i & 1 == 1 { c } else { WHITE.alpha(0.13) };
             f.quad([(x, 380.0), (x + 6.0, 390.0), (x, 400.0), (x - 6.0, 390.0)], [c; 4]);
         }
+        self.draw_controls(f, 0.62);
         self.draw_player(f);
         self.draw_sparks_and_waves(f);
+    }
+
+    /// One quiet row naming the buttons. Each lights up as you press it.
+    fn draw_controls(&self, f: &mut Frame, v: f32) {
+        let i = &self.last;
+        let moving = length(i.move_x, i.move_y) > 0.2;
+        let caps = match i.device {
+            crate::SWITCH => ["STICK", "A", "B", "L", "+"],
+            crate::GAMEPAD => ["STICK", "A", "B", "LB", "START"],
+            _ => ["WASD", "SPACE", "E", "SHIFT", "ESC"],
+        };
+        let words = ["MOVE", "DASH", "PULSE", "SNEAK", "PAUSE"];
+        let down = [moving, i.dash != 0, i.pulse != 0, i.sneak != 0, i.pause != 0];
+        const SIZE: f32 = 3.6;
+        const STEP: f32 = SIZE * 3.1;
+        const PAD: f32 = 9.0;
+        let wide = |s: &str| s.len() as f32 * STEP - SIZE * 1.1;
+        let cap_wide = |s: &str| wide(s).max(12.0) + PAD * 2.0;
+        let (gap, between) = (11.0, 38.0);
+        let total: f32 = (0..5).map(|k| cap_wide(caps[k]) + gap + wide(words[k])).sum::<f32>() + between * 4.0;
+        let (mut x, y) = ((WIDTH - total) / 2.0, 684.0);
+        f.blend(false);
+        for k in 0..5 {
+            let c = if down[k] { GOLD } else { WHITE.alpha(v) };
+            let st = Style { size: SIZE, weight: 1.1, color: c, fray: 0.0, time: 0.0 };
+            let w = cap_wide(caps[k]);
+            let (l, t, r, b) = (x, y - 8.0, x + w, y + SIZE * 4.0 + 8.0);
+            // A patch, tacked down at the corners.
+            f.quad([(l, t), (r, t), (r, b), (l, b)], [c.alpha(if down[k] { 0.3 } else { 0.07 }); 4]);
+            for (a, z) in [((l + 3.0, t), (r - 3.0, t)), ((r, t + 3.0), (r, b - 3.0)), ((r - 3.0, b), (l + 3.0, b)), ((l, b - 3.0), (l, t + 3.0))] {
+                f.line(a, z, 0.9, 0.9, c, c);
+            }
+            text(f, caps[k], x + w / 2.0, y, &st);
+            x += w + gap;
+            text(f, words[k], x + wide(words[k]) / 2.0, y, &Style { color: c.alpha(if down[k] { 1.0 } else { v * 0.8 }), ..st });
+            x += wide(words[k]) + between;
+        }
     }
 
     fn draw_ending(&self, f: &mut Frame, mend: bool, t: f32) {

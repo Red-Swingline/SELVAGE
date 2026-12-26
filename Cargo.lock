@@ -16,7 +16,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "game-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "libm",
  "zune-jpeg",
@@ -24,7 +24,7 @@ dependencies = [
 
 [[package]]
 name = "game-ffi"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "game-core",
 ]
@@ -65,7 +65,7 @@ dependencies = [
 
 [[package]]
 name = "selvage"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "game-core",
  "sdl2",

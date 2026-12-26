@@ -11,7 +11,11 @@ const PAINTINGS: [&[u8]; 4] = [
 
 /// Width, height and RGBA pixels of painting `id` (1 to 4, as in `Frame::art`).
 pub fn decode(id: u32) -> Option<(u32, u32, Vec<u8>)> {
-    let bytes = *PAINTINGS.get(id.checked_sub(1)? as usize)?;
+    open(PAINTINGS.get(id.checked_sub(1)? as usize)?)
+}
+
+/// Unpack any JPEG to width, height and RGBA pixels.
+pub fn open(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
     let mut d = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
     let px = d.decode().ok()?;

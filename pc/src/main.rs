@@ -81,7 +81,8 @@ fn present(canvas: &mut WindowCanvas, frame: &Frame, art: &mut Painting) -> Resu
     Ok(())
 }
 
-fn read_input(keys: &KeyboardState, pad: Option<&GameController>) -> Input {
+/// `device` remembers which was used last.
+fn read_input(keys: &KeyboardState, pad: Option<&GameController>, device: &mut u32) -> Input {
     let down = |list: &[Scancode]| list.iter().any(|&k| keys.is_scancode_pressed(k));
     let axis = |neg: &[Scancode], pos: &[Scancode]| down(pos) as i32 as f32 - down(neg) as i32 as f32;
     let mut i = Input {
@@ -91,7 +92,11 @@ fn read_input(keys: &KeyboardState, pad: Option<&GameController>) -> Input {
         pulse: down(&[Scancode::E, Scancode::J]) as u32,
         sneak: down(&[Scancode::LShift, Scancode::RShift]) as u32,
         pause: down(&[Scancode::Escape, Scancode::P]) as u32,
+        device: 0,
     };
+    if keys.pressed_scancodes().next().is_some() {
+        *device = game_core::KEYBOARD;
+    }
     if let Some(p) = pad {
         i.move_x += p.axis(Axis::LeftX) as f32 / 32767.0;
         i.move_y += p.axis(Axis::LeftY) as f32 / 32767.0;
@@ -99,7 +104,12 @@ fn read_input(keys: &KeyboardState, pad: Option<&GameController>) -> Input {
         i.pulse |= (p.button(Button::B) || p.axis(Axis::TriggerRight) > 12000) as u32;
         i.sneak |= (p.button(Button::LeftShoulder) || p.axis(Axis::TriggerLeft) > 12000) as u32;
         i.pause |= p.button(Button::Start) as u32;
+        let pushed = [Axis::LeftX, Axis::LeftY, Axis::TriggerLeft, Axis::TriggerRight].iter().any(|&a| (p.axis(a) as i32).abs() > 12000);
+        if pushed || [Button::A, Button::B, Button::LeftShoulder, Button::Start].iter().any(|&b| p.button(b)) {
+            *device = game_core::GAMEPAD;
+        }
     }
+    i.device = *device;
     i
 }
 
@@ -125,6 +135,13 @@ fn shots(canvas: &mut WindowCanvas, dir: &str) -> Result<(), String> {
     game.save.lives = 13;
     run(&mut game, 90, Input::default());
     snap(&mut game, "title")?;
+    for device in [game_core::GAMEPAD, game_core::SWITCH] {
+        run(&mut game, 6, Input { device, pulse: 1, ..Default::default() });
+        snap(&mut game, &format!("title{device}"))?;
+        run(&mut game, 60, Input::default());
+    }
+    run(&mut game, 1, Input { device: game_core::SWITCH, pause: 1, ..Default::default() });
+    snap(&mut game, "held")?;
     for room in 0..game_core::rooms::ALL.len() {
         let mut game = Game::new(None);
         game.start(room);
@@ -235,6 +252,12 @@ fn main() -> Result<(), String> {
         .resizable()
         .build()
         .map_err(|e| e.to_string())?;
+    let mut window = window;
+    if let Some((w, h, mut px)) = game_core::art::open(include_bytes!("../../switch/icon.jpg")) {
+        if let Ok(icon) = sdl2::surface::Surface::from_data(&mut px, w, h, w * 4, PixelFormatEnum::RGBA32) {
+            window.set_icon(icon);
+        }
+    }
     let builder = window.into_canvas();
     let builder = if shot_dir.is_some() { builder.software() } else { builder.present_vsync() };
     let mut canvas = builder.build().map_err(|e| e.to_string())?;
@@ -281,7 +304,7 @@ fn main() -> Result<(), String> {
         for (i, line) in tape.lines().enumerate().take(to + 1) {
             let n: Vec<f32> = line.split(' ').filter_map(|n| n.parse().ok()).collect();
             let [x, y, dash, pulse, sneak] = n[..] else { return Err("bad tape".into()) };
-            game.update(1.0 / 60.0, &Input { move_x: x, move_y: y, dash: dash as u32, pulse: pulse as u32, sneak: sneak as u32, pause: 0 });
+            game.update(1.0 / 60.0, &Input { move_x: x, move_y: y, dash: dash as u32, pulse: pulse as u32, sneak: sneak as u32, ..Default::default() });
             let keep = i >= from && (i - from) % every == 0;
             if !keep && i % 6 != 0 {
                 continue;
@@ -302,6 +325,7 @@ fn main() -> Result<(), String> {
     let mut art = Painting::NONE;
     let mut sound = Vec::new();
     sdl.mouse().show_cursor(false);
+    let mut device = game_core::KEYBOARD;
     let mut last = Instant::now();
     loop {
         for e in events.poll_iter() {
@@ -319,7 +343,7 @@ fn main() -> Result<(), String> {
         let now = Instant::now();
         let dt = (now - last).as_secs_f32();
         last = now;
-        game.update(dt, &read_input(&events.keyboard_state(), pad.as_ref()));
+        game.update(dt, &read_input(&events.keyboard_state(), pad.as_ref(), &mut device));
         if game.quit {
             return Ok(());
         }

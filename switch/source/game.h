@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 typedef struct Game Game;
-typedef struct { float move_x, move_y; uint32_t dash, pulse, sneak, pause; } GameInput;
+typedef struct { float move_x, move_y; uint32_t dash, pulse, sneak, pause, device; } GameInput; // device: 2 = Switch
 typedef struct { float x, y; uint8_t rgba[4]; float u, v; } GameVertex;
 typedef struct { uint32_t first_index, index_count, mode; } GameBatch; // mode: 0 blend, 1 add, 2 painting
 typedef struct {

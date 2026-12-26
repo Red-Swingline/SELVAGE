@@ -942,3 +942,17 @@ fn tapes() {
     }
     keep(&g, "0");
 }
+
+#[test]
+fn the_title_names_the_controls_for_what_you_hold() {
+    let count = |device: u32| {
+        let mut g = Game::new(None);
+        g.update(FRAME, &Input { device, ..Default::default() });
+        g.draw();
+        assert!(g.frame.vertices.iter().all(|v| v.x.is_finite()));
+        g.frame.vertices.len()
+    };
+    let (keys, pad, switch) = (count(KEYBOARD), count(GAMEPAD), count(SWITCH));
+    assert!(keys != switch && pad != switch);
+    assert!("WASD SPACE SHIFT ESC STICK LB START +".chars().all(font::supported));
+}

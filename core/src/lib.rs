@@ -64,7 +64,12 @@ pub struct Input {
     pub pulse: u32,
     pub sneak: u32,
     pub pause: u32,
+    /// What is being held, so the controls can be named: one of the below.
+    pub device: u32,
 }
+pub const KEYBOARD: u32 = 0;
+pub const GAMEPAD: u32 = 1;
+pub const SWITCH: u32 = 2;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Scene {
@@ -220,6 +225,8 @@ pub struct Game {
     room_time: f32,
     pending: f32,
     held: [bool; 3],
+    /// The latest input, for showing the controls.
+    last: Input,
     rng: u32,
     /// Tests only: take no damage.
     immortal: bool,
@@ -329,6 +336,7 @@ impl Game {
             room_time: 0.0,
             pending: 0.0,
             held: [false; 3],
+            last: Input::default(),
             rng: 0x9E37_79B9,
             immortal: false,
             #[cfg(test)]
@@ -717,6 +725,7 @@ impl Game {
         let now = [input.dash != 0, input.pulse != 0, input.pause != 0];
         let hit = [now[0] && !self.held[0], now[1] && !self.held[1], now[2] && !self.held[2]];
         self.held = now;
+        self.last = *input;
 
         if hit[2] {
             self.paused = !self.paused;
