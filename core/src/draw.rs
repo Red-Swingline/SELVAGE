@@ -1,0 +1,728 @@
+//! Turns the game's state into light and thread.
+use crate::foes::{Mood, FIRST_HP};
+use crate::font::{text, Style};
+use crate::gfx::{Color, Frame};
+use crate::life::PULSED;
+use crate::rooms::{self, at, COLS, ROWS, TILE, TOP};
+use crate::{length, Game, Scene, Voice, CUT_AT, FULL, HALF, HEIGHT, MEND_AT, PULSE_COST, PULSE_REACH, REACHED, TRAIL, WIDTH};
+use core::f32::consts::TAU;
+use libm::{cosf, sinf, expf};
+
+pub const CORAL: Color = Color::rgb(255, 86, 98);
+pub const GOLD: Color = Color::rgb(255, 190, 80);
+pub const WHITE: Color = Color::rgb(255, 250, 236);
+pub const ECHO: Color = Color::rgb(96, 150, 255);
+pub const BLADE: Color = Color::rgb(214, 196, 255);
+pub const PALE: Color = Color::rgb(206, 255, 246);
+const THREAD: Color = Color::rgb(52, 208, 196);
+/// The cloth changes as you go deeper: sea, moss, dusk, wine, bone.
+const DYES: [Color; 10] = [
+    Color::rgb(52, 208, 196),
+    Color::rgb(56, 196, 160),
+    Color::rgb(108, 196, 116),
+    Color::rgb(66, 160, 226),
+    Color::rgb(104, 130, 246),
+    Color::rgb(150, 112, 240),
+    Color::rgb(196, 100, 214),
+    Color::rgb(222, 92, 160),
+    Color::rgb(226, 104, 92),
+    Color::rgb(176, 184, 206),
+];
+const ALARM: Color = Color::rgb(255, 48, 120);
+const INK: Color = Color::rgb(20, 12, 34);
+const DARK: Color = Color::rgb(8, 7, 18);
+const FOLD: Color = Color::rgb(20, 22, 46);
+
+/// One of us: the player, an echo, or the First.
+struct Body {
+    x: f32,
+    y: f32,
+    dir: (f32, f32),
+    stretch: f32,
+    tilt: f32,
+    look: (f32, f32),
+    open: f32,
+    half: f32,
+    edge: Color,
+    fill: Color,
+    /// How much of the inside is lit, from the bottom up.
+    level: f32,
+    eyes: Color,
+    alpha: f32,
+}
+
+fn draw_body(f: &mut Frame, b: &Body) {
+    let along = 1.0 + b.stretch;
+    let across = 1.0 / along;
+    let (dx, dy) = b.dir;
+    let (sn, cs) = (sinf(b.tilt), cosf(b.tilt));
+    let place = |x: f32, y: f32| {
+        let (x, y) = (x * cs - y * sn, x * sn + y * cs);
+        let a = (x * dx + y * dy) * along;
+        let c = (-x * dy + y * dx) * across;
+        (b.x + a * dx - c * dy, b.y + a * dy + c * dx)
+    };
+    let rect = |f: &mut Frame, l: f32, t: f32, r: f32, bo: f32, top: Color, bot: Color| {
+        let (top, bot) = (top.alpha(top.3 * b.alpha), bot.alpha(bot.3 * b.alpha));
+        f.quad([place(l, t), place(r, t), place(r, bo), place(l, bo)], [top, top, bot, bot]);
+    };
+    let h = b.half;
+    let i = h - 2.4;
+    f.blend(false);
+    rect(f, -h, -h, h, h, b.edge, b.edge);
+    rect(f, -i, -i, i, i, INK, INK);
+    let top = i - 2.0 * i * b.level.clamp(0.0, 1.0);
+    rect(f, -i, top, i, i, b.fill.mix(WHITE, 0.1), b.fill.mix(INK, 0.15));
+    let s = h / 30.0;
+    for side in [-1.0, 1.0] {
+        let (x, y) = ((b.look.0 * 9.0 + side * 9.5) * s, (b.look.1 * 8.0 - 3.0) * s);
+        let (w, e) = (4.6 * s, 9.0 * s * b.open);
+        // A thin rim keeps eyes readable on both lit and empty insides.
+        rect(f, x - w - 0.8, y - e - 0.8, x + w + 0.8, y + e + 0.8, b.edge.alpha(0.55), b.edge.alpha(0.55));
+        rect(f, x - w, y - e, x + w, y + e, b.eyes, b.eyes);
+    }
+}
+
+fn blade(f: &mut Frame, x: f32, y: f32, angle: f32, long: f32, wide: f32, c: Color) {
+    let (cs, sn) = (cosf(angle), sinf(angle));
+    let p = |a: f32, b: f32| (x + a * cs - b * sn, y + a * sn + b * cs);
+    let dim = c.mix(INK, 0.45).alpha(c.3);
+    f.quad([p(-long * 0.35, 0.0), p(long * 0.1, -wide), p(long, 0.0), p(long * 0.1, wide)], [dim, dim, c, c]);
+}
+
+impl Game {
+    /// Faint things that show from afar. With the torch out, they don't.
+    fn faint(&self, v: f32) -> f32 {
+        if self.p.out { 0.0 } else { v }
+    }
+
+    /// Thread colour here. A cutter's cloth is always a little bloody.
+    fn dye(&self) -> Color {
+        let c = DYES[(self.room / 2).min(DYES.len() - 1)];
+        if self.cut { c.mix(ALARM, 0.42) } else { c }
+    }
+
+    /// Rebuild `self.frame` for the current state.
+    pub fn draw(&mut self) {
+        let mut f = core::mem::take(&mut self.frame);
+        f.clear();
+        let t = self.time;
+        f.offset = (sinf(t * 91.0) * self.shake, cosf(t * 77.0) * self.shake);
+        f.blend(false);
+        let m = 60.0;
+        f.quad([(-m, -m), (WIDTH + m, -m), (WIDTH + m, HEIGHT + m), (-m, HEIGHT + m)], [DARK; 4]);
+
+        match self.scene {
+            Scene::Title => self.draw_title(&mut f),
+            Scene::Ending { mend, t } => self.draw_ending(&mut f, mend, t),
+            _ => self.draw_room(&mut f),
+        }
+
+        f.offset = (0.0, 0.0);
+        f.blend(false);
+        let mut shade = self.fade * self.fade;
+        if let Scene::Dying(t) = self.scene {
+            shade = ((t - 1.7) / 0.8).clamp(0.0, 1.0);
+        }
+        if self.paused {
+            shade = shade.max(0.78);
+        }
+        if shade > 0.0 {
+            f.quad([(0.0, 0.0), (WIDTH, 0.0), (WIDTH, HEIGHT), (0.0, HEIGHT)], [DARK.alpha(shade); 4]);
+        }
+        if self.paused {
+            let st = |size: f32, color: Color| Style { size, weight: size * 0.14, color, fray: 0.4, time: t };
+            text(&mut f, "HELD", WIDTH / 2.0, 250.0, &st(16.0, WHITE));
+            text(&mut f, "DASH TO GO ON", WIDTH / 2.0, 390.0, &st(6.0, GOLD));
+            text(&mut f, if self.scene == Scene::Title { "PULSE TO LEAVE" } else { "PULSE TO LET GO. THIS LIFE WILL NOT BE KEPT" }, WIDTH / 2.0, 440.0, &st(6.0, CORAL));
+        }
+        self.frame = f;
+    }
+
+    fn draw_player(&self, f: &mut Frame) {
+        let p = &self.p;
+        let light = p.light / FULL;
+        let lit = if p.out { 0.0 } else { p.ember };
+        let body = INK.mix(CORAL.mix(GOLD, light * 0.7), 0.25 + 0.75 * lit).mix(WHITE, p.flash * 0.6);
+        f.blend(true);
+        for (i, w) in self.trail.windows(2).enumerate() {
+            let k = |i: usize| 1.0 - i as f32 / (TRAIL - 1) as f32;
+            let (a, b) = (k(i), k(i + 1));
+            let c = |k: f32| CORAL.mix(body, k).alpha(k * k * 0.4);
+            f.line(w[0], w[1], HALF * 0.8 * a, HALF * 0.8 * b, c(a), c(b));
+        }
+        f.glow(p.x, p.y, 46.0 + light * 26.0 + p.flash * 34.0, body.alpha((0.3 + light * 0.3) * lit));
+        // Flicker while untouchable after a hit.
+        let alpha = if p.safe > 0.0 && sinf(self.time * 48.0) > 0.2 { 0.35 } else { 1.0 };
+        draw_body(
+            f,
+            &Body {
+                x: p.x,
+                y: p.y,
+                dir: p.dir,
+                stretch: p.stretch + sinf(self.time * 2.6) * 0.022,
+                tilt: p.tilt,
+                look: p.look,
+                open: if p.blink < 0.0 { 0.12 } else { 1.0 },
+                half: HALF,
+                edge: WHITE.mix(INK, 0.7 * (1.0 - lit)),
+                fill: body,
+                level: light,
+                eyes: INK,
+                alpha,
+            },
+        );
+    }
+
+    fn draw_sparks_and_waves(&self, f: &mut Frame) {
+        f.blend(true);
+        for w in &self.waves {
+            let s = w.strength().min(1.0);
+            let c = match w.voice {
+                Voice::Own => GOLD.mix(WHITE, s),
+                Voice::Echo => ECHO,
+                Voice::First => ALARM,
+            };
+            if w.voice == Voice::Own && w.power > 1.0 && w.age < 0.22 {
+                // How far the snap itself carries.
+                f.ring(w.x, w.y, PULSE_REACH * (w.age / 0.1).min(1.0), 60.0, WHITE.alpha(0.5 * (1.0 - w.age / 0.22)));
+            }
+            if w.voice == Voice::First {
+                f.ring(w.x, w.y, w.radius(), 26.0, c.alpha(0.35 + s * 0.6));
+            } else {
+                f.ring(w.x, w.y, w.radius(), 44.0, c.alpha(s * 0.45));
+            }
+        }
+        for s in &self.sparks {
+            let k = s.life / s.total;
+            let tail = (s.x - s.vx * 0.06, s.y - s.vy * 0.06);
+            f.line((s.x, s.y), tail, 1.7 * k + 0.5, 0.2, s.color.alpha(k), s.color.alpha(0.0));
+        }
+    }
+
+    fn draw_room(&self, f: &mut Frame) {
+        let def = &rooms::ALL[self.room];
+        let p = &self.p;
+        let t = self.time;
+        f.blend(true);
+        f.glow(p.x, p.y, self.sight() * 1.25, CORAL.mix(GOLD, 0.35).alpha((0.13 + p.flash * 0.08) * if p.out { 0.0 } else { p.ember }));
+        if let Some(b) = &self.first {
+            f.glow(b.x, b.y, 230.0, PALE.alpha(0.1 + b.flash * 0.15));
+        }
+        f.blend(false);
+        self.grid.draw(f, |x, y| self.seen(x, y), self.dye());
+
+        self.draw_walls(f);
+
+        // Words are woven into the cloth. Only a touch brings them up.
+        let life = self.cut as usize * 2 + (self.save.lives >= 5) as usize;
+        let (wx, wy) = at(def.words_at);
+        let words = def.words[life];
+        let glow = self.lit[(def.words_at.1 as usize) * COLS + def.words_at.0 as usize];
+        if glow > 0.03 && self.scene != Scene::Choice {
+            // Longer lines wrap at the middle word.
+            let split = words.len() > 16;
+            let cut = if split {
+                let mid = words.len() / 2;
+                words.match_indices(' ').map(|(i, _)| i).min_by_key(|i| i.abs_diff(mid)).unwrap_or(words.len())
+            } else {
+                words.len()
+            };
+            // Linger, and sit on a darker patch so the weave doesn't fight them.
+            let show = libm::sqrtf(glow);
+            let half = (words.len().min(cut.max(words.len() - cut)) as f32 * 5.5 * 1.55) + 46.0;
+            let (n, d) = (DARK.alpha(0.0), DARK.alpha(show * 0.88));
+            for (x0, x1, c0, c1) in [
+                (wx - half, wx - half + 40.0, n, d),
+                (wx - half + 40.0, wx + half - 40.0, d, d),
+                (wx + half - 40.0, wx + half, d, n),
+            ] {
+                f.quad([(x0, wy - 32.0), (x1, wy - 32.0), (x1, wy + 54.0), (x0, wy + 54.0)], [c0, c1, c1, c0]);
+            }
+            let st = Style { size: 5.5, weight: 1.2, color: WHITE.mix(GOLD, 0.25).alpha(show), fray: 0.5 + (1.0 - glow) * 2.5, time: t };
+            text(f, &words[..cut], wx, wy - 18.0, &st);
+            text(f, words[cut..].trim_start(), wx, wy + 18.0, &st);
+        }
+
+        if let Some(plate) = def.plate {
+            let (x, y) = at(plate);
+            let v = self.seen(x, y).max(if self.pressed { 1.0 } else { 0.0 });
+            let c = if self.pressed { GOLD } else { self.dye().mix(WHITE, 0.4) };
+            for (r, w) in [(26.0, 1.6), (17.0, 1.1)] {
+                let r = if self.pressed { r * 0.85 } else { r };
+                let q = [(x, y - r), (x + r, y), (x, y + r), (x - r, y)];
+                for i in 0..4 {
+                    f.line(q[i], q[(i + 1) % 4], w, w, c.alpha(v), c.alpha(v));
+                }
+            }
+        }
+        if let Some(d) = def.door {
+            let ((l, top), (r, b)) = (at((d.0, d.1)), at((d.0 + d.2, d.1 + d.3)));
+            let v = self.seen((l + r) / 2.0, (top + b) / 2.0).max(self.seen(l, top + 40.0));
+            // Laces draw back as the door opens, and creep in as time runs out.
+            let gap = if def.hold > 0.0 { (self.door / def.hold).clamp(0.0, 1.0) } else { 0.0 };
+            let v = v.max(gap.min(0.6));
+            for i in 0..9 {
+                let y = top + (i as f32 + 0.5) * (b - top) / 9.0;
+                let reach = (r - l) * (1.0 - gap * 0.9);
+                let from_left = i % 2 == 0;
+                let (x0, x1) = if from_left { (l, l + reach) } else { (r, r - reach) };
+                let c = CORAL.mix(GOLD, gap);
+                f.line((x0, y), (x1, y + 6.0), 2.6, 1.4, c.alpha(v), c.alpha(v * 0.6));
+            }
+        }
+        if let (Some(e), true) = (def.exit, self.scene == Scene::Play) {
+            let (x, y) = at(e);
+            let v = self.seen(x, y).max(self.faint(0.05));
+            self.seam(f, x, y, GOLD, v);
+            // Laced shut while any knot holds.
+            for i in 0..self.knots.len() * 4 {
+                let a = i as f32 * 0.79 + 0.3;
+                let (c, sn) = (cosf(a) * 46.0, sinf(a) * 46.0);
+                let s = v.max(self.faint(0.3));
+                f.line((x - c, y - sn), (x + c, y + sn), 2.4, 1.6, CORAL.alpha(s), GOLD.alpha(s));
+            }
+        }
+        if self.scene == Scene::Choice {
+            let a = (self.room_time - 0.8).clamp(0.0, 1.0);
+            for (word, spot, c) in [("MEND", (10u8, 11u8), GOLD), ("CUT", (30, 11), ALARM)] {
+                let (x, y) = at(spot);
+                self.seam(f, x, y, c, a);
+                text(f, word, x, y - 92.0, &Style { size: 8.0, weight: 1.5, color: c.alpha(a), fray: 0.6, time: t });
+            }
+        }
+
+        for &(x, y) in &self.knots {
+            let v = self.seen(x, y).max(self.faint(0.14 + 0.08 * sinf(t * 2.0 + x)));
+            let near = length(x - p.x, y - p.y) < 135.0;
+            let c = if near { WHITE } else { GOLD };
+            f.blend(true);
+            f.glow(x, y, 40.0, GOLD.alpha(v * 0.35));
+            f.blend(false);
+            // A tangle that never quite sits still.
+            let point = |i: usize| {
+                let a = i as f32 * 2.51;
+                let r = 13.0 + 3.0 * sinf(t * 2.3 + i as f32 * 1.9);
+                (x + cosf(a) * r, y + sinf(a) * r)
+            };
+            for i in 0..10 {
+                f.line(point(i), point(i + 1), 1.4, 1.4, c.alpha(v), c.alpha(v));
+            }
+        }
+
+        for m in &self.motes {
+            let v = self.seen(m.x, m.y).max(self.faint(0.16));
+            let y = m.y + sinf(t * 2.4 + m.x) * 3.0;
+            let r = 3.0 + m.light * 0.16;
+            f.blend(true);
+            f.glow(m.x, y, r * 6.0, GOLD.alpha(v * 0.5));
+            f.blend(false);
+            let q = [(m.x, y - r), (m.x + r, y), (m.x, y + r), (m.x - r, y)];
+            f.quad(q, [WHITE.alpha(v); 4]);
+        }
+
+        self.draw_foes(f);
+
+        let ghost = if self.cut { ECHO.mix(ALARM, 0.7) } else { ECHO };
+        for e in self.echoes.iter().filter(|e| !e.gone) {
+            let v = self.faint(0.22) + 0.4 * self.seen(e.x, e.y) + if e.dash > 0.0 { 0.3 } else { 0.0 };
+            f.blend(true);
+            f.glow(e.x, e.y, 58.0, ghost.alpha(v * 0.45));
+            draw_body(
+                f,
+                &Body {
+                    x: e.x,
+                    y: e.y,
+                    dir: (1.0, 0.0),
+                    stretch: 0.0,
+                    tilt: sinf(t * 3.0 + e.life as f32) * 0.08,
+                    look: (0.0, 0.0),
+                    open: 0.2,
+                    half: HALF,
+                    edge: ghost,
+                    fill: ghost,
+                    level: 0.35,
+                    eyes: WHITE,
+                    alpha: v,
+                },
+            );
+        }
+
+        for m in &self.mimics {
+            let awake = m.wake > 0.0 || m.warn > 0.0;
+            let v = self.faint(0.22) + 0.4 * self.seen(m.x, m.y) + if awake { 0.4 } else { 0.0 };
+            let c = if m.stun > 0.0 { BLADE } else if awake { ALARM } else { ghost };
+            let shudder = if m.warn > 0.0 { sinf(t * 90.0) * 4.0 } else { 0.0 };
+            f.blend(true);
+            f.glow(m.x, m.y, if awake { 80.0 } else { 58.0 }, c.alpha(v * 0.45));
+            draw_body(
+                f,
+                &Body {
+                    x: m.x + shudder,
+                    y: m.y,
+                    dir: (1.0, 0.0),
+                    stretch: if awake { 0.12 } else { 0.0 },
+                    tilt: sinf(t * 3.0 + m.home.0) * 0.08,
+                    look: (0.0, 0.0),
+                    // The only tell: the dead keep their eyes shut.
+                    open: if awake { 1.5 } else { 0.75 },
+                    half: HALF + if awake { 3.0 } else { 0.0 },
+                    edge: c,
+                    fill: c,
+                    level: 0.35,
+                    eyes: WHITE,
+                    alpha: v.min(1.0),
+                },
+            );
+        }
+
+        if let Some(b) = &self.first {
+            let (stretch, open, hot) = match b.mood {
+                Mood::Drift(_) => (0.0, 1.0, 0.0),
+                Mood::Wind(t, _) => (-0.3 + t * 0.4, 1.35, 1.0),
+                Mood::Dash(_) => (0.55, 1.0, 0.6),
+                Mood::Spent(_) => (-0.08 + sinf(t * 9.0) * 0.05, 0.12, 0.0),
+            };
+            let edge = PALE.mix(ALARM, hot).mix(WHITE, b.flash);
+            f.blend(true);
+            f.glow(b.x, b.y, 80.0 + hot * 40.0 + b.flash * 60.0, edge.alpha(0.5));
+            if let Mood::Wind(left, kind) = b.mood {
+                let k = 1.0 - left / 0.42;
+                if kind == PULSED {
+                    f.ring(b.x, b.y, 70.0 - 40.0 * k, 10.0, ALARM.alpha(k.clamp(0.0, 1.0)));
+                } else {
+                    let end = (b.x + b.dir.0 * 330.0, b.y + b.dir.1 * 330.0);
+                    f.line((b.x, b.y), end, 3.0 * k.max(0.2), 0.4, ALARM.alpha(0.7), ALARM.alpha(0.0));
+                }
+            }
+            draw_body(
+                f,
+                &Body {
+                    x: b.x,
+                    y: b.y,
+                    dir: b.dir,
+                    stretch,
+                    tilt: 0.0,
+                    look: (b.dir.0 * 0.8, b.dir.1 * 0.8),
+                    open,
+                    half: 20.0,
+                    edge,
+                    fill: PALE.mix(ALARM, hot * 0.6),
+                    level: b.hp as f32 / FIRST_HP as f32,
+                    eyes: if b.phase() > 0 { ALARM } else { INK },
+                    alpha: 1.0,
+                },
+            );
+        }
+
+        if !matches!(self.scene, Scene::Dying(_)) {
+            self.draw_player(f);
+        }
+        self.draw_sparks_and_waves(f);
+        if p.out && self.scene == Scene::Play {
+            self.draw_watchers(f);
+        }
+        if self.scene == Scene::Play {
+            self.draw_wick(f);
+        }
+    }
+
+    /// Eyes, opening one pair at a time, closing in. A spark makes them flinch.
+    fn draw_watchers(&self, f: &mut Frame) {
+        let (p, t) = (&self.p, self.time);
+        let k = (p.dread / REACHED).clamp(0.0, 1.0);
+        f.blend(false);
+        for i in 0..11 {
+            let s = i as f32;
+            let show = ((k * 1.15 - 0.08 - s * 0.055) * 7.0).clamp(0.0, 1.0);
+            // Long stares, quick blinks, each to its own clock.
+            let blink = sinf(t * (0.9 + s * 0.13) + s * 4.1);
+            if show <= 0.0 || blink > 0.96 {
+                continue;
+            }
+            let a = s * 2.4 + sinf(t * 0.21 + s) * 0.3;
+            let d = 330.0 - 275.0 * k + sinf(s * 5.7) * 55.0 * (1.0 - k) + p.flash * 60.0;
+            let (x, y) = ((p.x + cosf(a) * d).clamp(30.0, WIDTH - 30.0), (p.y + sinf(a) * d * 0.8).clamp(24.0, HEIGHT - 40.0));
+            let c = WHITE.mix(ALARM, k * k).alpha(show * (0.35 + 0.6 * k) * (1.0 - p.flash * 0.7));
+            let size = 2.4 + 2.6 * k + sinf(s * 3.3) * 0.7;
+            for side in [-1.0, 1.0] {
+                let ex = x + side * size * 2.6;
+                let q = [(ex - size * 1.5, y), (ex, y - size), (ex + size * 1.5, y), (ex, y + size)];
+                f.quad(q, [c; 4]);
+                let (dx, dy) = ((p.x - ex) / d.max(1.0) * size * 0.5, (p.y - y) / d.max(1.0) * size * 0.4);
+                let w = size * 0.38;
+                f.quad([(ex + dx - w, y + dy - w), (ex + dx + w, y + dy - w), (ex + dx + w, y + dy + w), (ex + dx - w, y + dy + w)], [DARK.alpha(c.3); 4]);
+            }
+        }
+    }
+
+    /// Your light as a thread, burning from the right.
+    fn draw_wick(&self, f: &mut Frame) {
+        let (p, t) = (&self.p, self.time);
+        let (full, y) = (380.0, HEIGHT - 17.0);
+        let left = WIDTH / 2.0 - full / 2.0;
+        let at = |k: f32| {
+            let x = left + full * k;
+            (x, y + sinf(x * 0.045 + t * 1.5) * 2.2)
+        };
+        let light = (p.light / FULL).clamp(0.0, 1.0);
+        let ember = if p.out { 0.0 } else { p.ember };
+        let hot = GOLD.mix(CORAL, 1.0 - light).mix(WHITE, p.flash * 0.5);
+        const N: usize = 38;
+        f.blend(false);
+        for i in 0..N {
+            let (a, b) = (i as f32 / N as f32, (i as f32 + 1.0) / N as f32);
+            if a >= light {
+                f.line(at(a), at(b), 0.7, 0.7, WHITE.alpha(0.12), WHITE.alpha(0.12));
+                continue;
+            }
+            // The last stretch is what the next pulse will take.
+            let spend = b > light - PULSE_COST / FULL;
+            let c = if spend { hot.mix(WHITE, 0.45) } else { hot };
+            let c = c.alpha(0.25 + 0.65 * ember);
+            f.line(at(a), at(b.min(light)), 2.4, 2.4, c, c);
+        }
+        if p.out {
+            // How close the spark is to catching.
+            let tip = at(light);
+            let shiver = sinf(t * 31.0) * 2.0 * p.heat;
+            f.blend(true);
+            f.glow(tip.0 + shiver, tip.1, 6.0 + 24.0 * p.heat, CORAL.alpha(p.heat * 0.8));
+        } else {
+            let tip = at(light);
+            let flick = 1.0 + sinf(t * 23.0) * 0.12 + sinf(t * 37.0) * 0.1;
+            f.blend(true);
+            f.glow(tip.0, tip.1, 24.0 * flick * (0.3 + 0.7 * ember), hot.alpha(0.9 * ember));
+        }
+    }
+
+    /// A tear in the cloth: the way on.
+    fn seam(&self, f: &mut Frame, x: f32, y: f32, c: Color, v: f32) {
+        let beat = 0.8 + 0.2 * sinf(self.time * 2.2);
+        f.blend(true);
+        f.glow(x, y, 74.0 * beat, c.alpha(v * 0.5));
+        f.blend(false);
+        let w = 9.0 * beat;
+        let q = [(x, y - 40.0), (x + w, y), (x, y + 40.0), (x - w, y)];
+        f.quad(q, [c.alpha(v), WHITE.alpha(v), c.alpha(v), WHITE.alpha(v)]);
+        for i in -2..=2 {
+            let (sy, r) = (y + i as f32 * 14.0, 17.0 - (i as f32).abs() * 3.0);
+            f.line((x - r, sy - 3.0), (x + r, sy + 3.0), 1.0, 1.0, c.alpha(v * 0.8), c.alpha(v * 0.8));
+        }
+    }
+
+    fn draw_walls(&self, f: &mut Frame) {
+        let solid = |c: i32, r: i32| {
+            c < 0 || r < 0 || c >= COLS as i32 || r >= ROWS as i32 || self.solid[r as usize * COLS + c as usize]
+        };
+        for row in 0..ROWS as i32 {
+            for col in 0..COLS as i32 {
+                if !solid(col, row) {
+                    continue;
+                }
+                let (l, t) = (col as f32 * TILE, row as f32 * TILE + TOP);
+                let (r, b) = (l + TILE, t + TILE);
+                // Overlap a touch so no hairline shows between tiles.
+                let shade = |x: f32, y: f32| DARK.mix(FOLD, self.seen(x, y));
+                f.quad(
+                    [(l, t), (r + 0.5, t), (r + 0.5, b + 0.5), (l, b + 0.5)],
+                    [shade(l, t), shade(r, t), shade(r, b), shade(l, b)],
+                );
+            }
+        }
+        for row in 0..ROWS as i32 {
+            for col in 0..COLS as i32 {
+                if !solid(col, row) {
+                    continue;
+                }
+                let (l, t) = (col as f32 * TILE, row as f32 * TILE + TOP);
+                let (r, b) = (l + TILE, t + TILE);
+                let edges = [
+                    (0, -1, (l, t), (r, t)),
+                    (0, 1, (l, b), (r, b)),
+                    (-1, 0, (l, t), (l, b)),
+                    (1, 0, (r, t), (r, b)),
+                ];
+                for (dx, dy, a, z) in edges {
+                    if solid(col + dx, row + dy) {
+                        continue;
+                    }
+                    let mid = ((a.0 + z.0) / 2.0 + dx as f32 * 4.0, (a.1 + z.1) / 2.0 + dy as f32 * 4.0);
+                    let v = self.seen(mid.0, mid.1);
+                    if v < 0.02 {
+                        continue;
+                    }
+                    // Two stitches per tile.
+                    let c = self.dye().mix(WHITE, 0.15 + v * v * 0.4).alpha(v);
+                    let on = |k: f32| (a.0 + (z.0 - a.0) * k, a.1 + (z.1 - a.1) * k);
+                    f.line(on(0.06), on(0.42), 1.7, 1.7, c, c);
+                    f.line(on(0.58), on(0.94), 1.7, 1.7, c, c);
+                }
+            }
+        }
+    }
+
+    fn draw_foes(&self, f: &mut Frame) {
+        let t = self.time;
+        for s in &self.shears {
+            let v = self.seen(s.x, s.y).max(self.faint(0.1));
+            f.line(s.a, s.b, 0.7, 0.7, BLADE.alpha(self.seen(s.a.0, s.a.1) * 0.35), BLADE.alpha(self.seen(s.b.0, s.b.1) * 0.35));
+            f.blend(true);
+            f.glow(s.x, s.y, 60.0, BLADE.alpha(v * 0.3));
+            f.blend(false);
+            for i in 0..4 {
+                blade(f, s.x, s.y, t * 11.0 + i as f32 * TAU / 4.0, 31.0, 6.5, BLADE.mix(WHITE, 0.4).alpha(v));
+            }
+        }
+        for n in &self.needles {
+            let aiming = n.aim > 0.0;
+            let v = self.seen(n.x, n.y).max(if aiming { 0.75 } else { 0.0 });
+            let c = if aiming { ALARM } else { BLADE };
+            if aiming {
+                let (cs, sn) = (cosf(n.angle), sinf(n.angle));
+                let k = 1.0 - n.aim / 0.62;
+                f.line((n.x, n.y), (n.x + cs * 900.0, n.y + sn * 900.0), 1.4 * k, 1.4 * k, ALARM.alpha(0.55 * k), ALARM.alpha(0.0));
+            }
+            blade(f, n.x, n.y, n.angle, 30.0, 5.5, c.alpha(v));
+            for i in 0..3 {
+                blade(f, n.x, n.y, 0.5 + i as f32 * TAU / 3.0, 13.0, 4.5, c.mix(INK, 0.3).alpha(v));
+            }
+        }
+        for m in &self.moths {
+            let v = self.seen(m.x, m.y).max(self.faint(0.1));
+            let flap = 0.55 + 0.45 * sinf(t * 17.0 + m.home.0);
+            let c = WHITE.mix(GOLD, 0.5).mix(BLADE, 0.4);
+            for side in [-1.0, 1.0] {
+                let w = 19.0 * flap * side;
+                let q = [(m.x, m.y - 3.0), (m.x + w, m.y - 15.0), (m.x + w * 0.85, m.y + 9.0), (m.x, m.y + 5.0)];
+                f.quad(q, [c.alpha(v), c.alpha(v * 0.35), c.alpha(v * 0.3), c.alpha(v)]);
+            }
+            f.line((m.x, m.y - 7.0), (m.x, m.y + 9.0), 2.0, 1.0, INK.mix(c, 0.5).alpha(v), INK.mix(c, 0.5).alpha(v));
+        }
+        for s in &self.shots {
+            let back = (s.x - s.vx * 0.09, s.y - s.vy * 0.09);
+            f.line((s.x, s.y), back, 2.6, 0.3, WHITE, ALARM.alpha(0.0));
+        }
+        for s in &self.snips {
+            let stunned = s.stun > 0.0;
+            let hunting = s.alert > 0.0 && !stunned;
+            let v = self.seen(s.x, s.y).max(if hunting || stunned { 0.4 } else { 0.0 });
+            if v < 0.02 {
+                continue;
+            }
+            let c = if hunting { ALARM.mix(WHITE, 0.25) } else { BLADE };
+            let open = if stunned { 1.25 } else if s.lunge > 0.22 { 0.95 } else { 0.16 } + (0.5 + 0.5 * sinf(s.chop)) * if hunting { 0.6 } else { 0.2 };
+            if hunting {
+                f.blend(true);
+                f.glow(s.x, s.y, 54.0, ALARM.alpha(0.35 * v));
+                f.blend(false);
+            }
+            for side in [-1.0, 1.0] {
+                blade(f, s.x, s.y, s.angle + side * open, 30.0, 6.0, c.alpha(v));
+                // Finger loops trailing behind.
+                let a = s.angle + 3.14 - side * (open + 0.25);
+                let (x, y) = (s.x + cosf(a) * 17.0, s.y + sinf(a) * 17.0);
+                f.ring(x, y, 7.0, 2.6, c.alpha(v));
+            }
+        }
+    }
+
+    fn draw_title(&self, f: &mut Frame) {
+        let t = self.time;
+        f.blend(true);
+        f.glow(self.p.x, self.p.y, 420.0, CORAL.alpha(0.12));
+        f.blend(false);
+        self.grid.draw(f, |x, y| self.seen(x, y).max(0.12), THREAD);
+        let fray = 1.4 + sinf(t * 0.7) * 0.8;
+        let big = |color: Color, weight: f32, fray: f32| Style { size: 34.0, weight, color, fray, time: t };
+        f.blend(true);
+        text(f, "SELVAGE", WIDTH / 2.0, 130.0, &big(CORAL.alpha(0.16), 11.0, fray));
+        f.blend(false);
+        text(f, "SELVAGE", WIDTH / 2.0, 130.0, &big(WHITE, 3.4, fray));
+        // A loose thread runs from the last letter down to you.
+        let from = (1006.0 + sinf(t * 1.1) * 4.0, 266.0);
+        let mut last = from;
+        for i in 1..=26 {
+            let k = i as f32 / 26.0;
+            let sway = sinf(k * 7.0 + t * 1.6) * 46.0 * k * (1.0 - k) * 4.0;
+            let q = (from.0 + (self.p.x - from.0) * k + sway, from.1 + (self.p.y - from.1) * k * (0.6 + 0.4 * k));
+            f.line(last, q, 1.3, 1.3, WHITE.mix(CORAL, k), WHITE.mix(CORAL, k));
+            last = q;
+        }
+        // Two ways in. Walk to one.
+        for (word, spot, c) in [("MEND", MEND_AT, GOLD), ("CUT", CUT_AT, ALARM)] {
+            let d = length(self.p.x - spot.0, self.p.y - spot.1);
+            let v = 0.55 + 0.45 * (1.0 - d / 330.0).clamp(0.0, 1.0);
+            self.seam(f, spot.0, spot.1, c, v);
+            let st = Style { size: 7.5, weight: 1.5, color: c.alpha(v), fray: if word == "CUT" { 1.6 } else { 0.3 }, time: t };
+            text(f, word, spot.0, spot.1 + 66.0, &st);
+        }
+
+        // Lives so far, counted the way prisoners do.
+        let n = self.save.lives.min(100);
+        for i in 0..n {
+            let (group, k) = ((i / 5) as f32, i % 5);
+            let groups = n.div_ceil(5) as f32;
+            let x = WIDTH / 2.0 + (group - (groups - 1.0) / 2.0) * 44.0 - 15.0;
+            let y = 338.0;
+            let c = THREAD.alpha(0.85);
+            if k < 4 {
+                let x = x + k as f32 * 8.0;
+                f.line((x, y), (x + 1.0, y + 22.0), 1.4, 1.4, c, c);
+            } else {
+                f.line((x - 6.0, y + 17.0), (x + 31.0, y + 5.0), 1.4, 1.4, CORAL, CORAL);
+            }
+        }
+        // One bead for each ending there is; the ones you have seen are lit.
+        for i in 0..4 {
+            let x = WIDTH / 2.0 + (i as f32 - 1.5) * 26.0;
+            let c = if i < 2 { GOLD } else { ALARM };
+            let c = if self.save.seen >> i & 1 == 1 { c } else { WHITE.alpha(0.13) };
+            f.quad([(x, 380.0), (x + 6.0, 390.0), (x, 400.0), (x - 6.0, 390.0)], [c; 4]);
+        }
+        self.draw_player(f);
+        self.draw_sparks_and_waves(f);
+    }
+
+    fn draw_ending(&self, f: &mut Frame, mend: bool, t: f32) {
+        const LINES: [[&str; 5]; 4] = [
+            // Came to mend, and mended.
+            ["YOU LIE DOWN WHERE THE TEAR BEGAN", "THE FIRST LIES DOWN BESIDE YOU", "THE LOOM STARTS UP AGAIN", "SHE HUMS WHILE SHE WORKS", "SOMETHING WARM IS SLEEPING IN THE CLOTH"],
+            // Came to mend, and cut.
+            ["YOU CAME ALL THIS WAY TO HELP", "THEN YOU SAW HOW WELL IT FIT YOUR HAND", "THE FIRST DOES NOT LOOK SURPRISED", "IT CAME HERE TO HELP ONCE TOO", "SOMEWHERE A LOOSE STITCH WAKES"],
+            // Came to cut, and mended.
+            ["YOU PUT THE BLADE DOWN", "IT TAKES A LONG TIME TO LET GO OF IT", "ONE BY ONE THE ECHOES CLOSE THEIR EYES", "NO ONE SAYS YOU ARE FORGIVEN", "BUT SOMEONE HAS KEPT YOUR PLACE"],
+            // Came to cut, and cut.
+            ["THE LAST THREAD MAKES NO SOUND", "THERE IS NO CLOTH. THERE IS NO OUTSIDE", "THERE IS A LIGHT, FAR OFF", "IT IS SMALL AND IT IS COMING CLOSER", "IT HAS YOUR EYES"],
+        ];
+        let lines = &LINES[self.cut as usize * 2 + !mend as usize];
+        let c = if mend { GOLD } else { ALARM };
+        let centre = (WIDTH / 2.0, HEIGHT / 2.0);
+        let soaked = |d: f32| (((t - 1.5) * 95.0 - d) / 260.0).clamp(0.0, 1.0);
+        self.grid.draw(f, |x, y| {
+            let d = length(x - centre.0, y - centre.1);
+            let edge = t * 95.0;
+            // Mending lights the cloth from the middle. Cutting takes it.
+            let k = ((edge - d) / 160.0).clamp(0.0, 1.0);
+            (if mend { k } else { 1.0 - k }) * (1.0 - soaked(d))
+        }, if mend { GOLD } else { ALARM });
+        // The painting soaks through the cloth behind the words, then the words
+        // go and it is all there is.
+        let clear = ((t - 12.5) / 2.5).clamp(0.0, 1.0);
+        let shine = 255.0 * (0.3 + 0.7 * clear * clear);
+        f.painting(self.cut as u32 * 2 + !mend as u32 + 1, 1.0 + 0.08 * (1.0 - expf(-t * 0.05)), |x, y| {
+            let d = length(x - centre.0, y - centre.1);
+            Color(shine, shine, shine, soaked(d))
+        });
+        f.blend(false);
+        for (i, line) in lines.iter().enumerate() {
+            let a = ((t - 1.0 - i as f32 * 1.7) / 1.2).clamp(0.0, 1.0) * (1.0 - clear);
+            if a > 0.0 {
+                let color = if i == 4 { c } else { WHITE };
+                let st = Style { size: 7.0, weight: 1.3, color: color.alpha(a), fray: 0.4 + (1.0 - a) * 6.0, time: self.time };
+                text(f, line, centre.0, 205.0 + i as f32 * 66.0, &st);
+            }
+        }
+        self.draw_sparks_and_waves(f);
+    }
+}

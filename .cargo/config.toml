@@ -1,0 +1,4 @@
+# Switch programs load at a random address, so tables of pointers must live
+# where the loader can patch them. Without this the link step fails.
+[target.aarch64-unknown-none]
+rustflags = ["-C", "relocation-model=pic"]

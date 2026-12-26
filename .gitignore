@@ -1,0 +1,8 @@
+target/
+switch/build/
+*.nro
+*.nacp
+*.elf
+*.map
+shots/
+/art/

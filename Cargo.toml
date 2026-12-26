@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["core", "pc", "ffi"]
+# ffi has its own panic handler, so it is only built for the Switch target.
+default-members = ["core", "pc"]
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1

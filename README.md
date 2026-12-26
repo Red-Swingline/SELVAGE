@@ -1,0 +1,53 @@
+# SELVAGE
+
+You are a loose stitch in a cloth that is coming apart. It is dark. You get one
+life at a time.
+
+| | Move | Dash | Pulse | Sneak | Pause |
+|---|---|---|---|---|---|
+| **Keyboard** | WASD / arrows | Space | E / J | hold Shift | Esc / P |
+| **PC gamepad** | Left stick | A | B / right trigger | LB / left trigger | Start |
+| **Switch** | Left stick / D-pad | A | B / ZR | L / ZL | + |
+
+Nothing in the game explains itself. Spoilers for the design are below.
+
+    cargo run --release                 # play on PC
+    cargo run --release -- --room 5     # jump to a room (0-19); add --cut for that path
+    cargo test                          # rules, room checks, full playthroughs
+    SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy cargo run --release -- --shots shots
+    ./build-switch.sh                   # make selvage.nro (needs Docker)
+
+Saves: `~/.local/share/selvage/save.bin` on PC, `/switch/selvage/save.bin` on Switch.
+
+## Design (spoilers)
+
+- **Two paths**, picked on the title screen. MEND: echoes are company. CUT: less
+  light, kills feed you, your pulse is a blade up close, and your dead resent
+  you. Each has its own wall text and two endings (four in all).
+- **Light** is health, sight and ammunition; the thread at the bottom shows it.
+- **Stand still** and the torch dies. Relight it with steady pulses (about five;
+  mashing fails). Meanwhile the eyes come closer, and arrive after 14 seconds.
+- **Pulse** stuns, shatters needles, kills moths, breaks the First's wind-up and
+  unties knots. It costs light and everything hears it.
+- **Knots** keep exits laced until pulsed.
+- **Snips** and **needles** hunt noise. **Moths** hunt light and lose you in the
+  dark. **Mimics** pose as echoes, but their eyes are open.
+- **Echoes**: your last three lives replay beside you, hold plates, and drop
+  light where they died.
+- **The First** is your first life, kept forever, and fights in its rhythm. It
+  only bleeds when spent. Ending with CUT makes the winner the next First.
+- Death means room one. No upgrades. Every room must be passable alone; tests
+  enforce it.
+
+## Art
+
+Ending paintings (`core/art/`) and the icon were generated with Higgsfield (GPT
+Image 2.6). The code was written with Claude. Look at the paintings with
+`cargo run --release -- --ending N` (0 mend/mend, 1 mend/cut, 2 cut/mend,
+3 cut/cut). Everything else is drawn by code.
+
+## Code
+
+- `core/`: the whole game as `no_std` Rust: rules, visuals, synth, saves.
+  Rooms are plain data in `rooms.rs`.
+- `pc/`: Rust + SDL2 shell. `ffi/` + `switch/`: C interface and Switch shell.
