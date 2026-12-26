@@ -12,7 +12,7 @@ life at a time.
 Nothing in the game explains itself. Spoilers for the design are below.
 
     cargo run --release                 # play on PC
-    cargo run --release -- --room 5     # jump to a room (0-19); add --cut for that path
+    cargo run --release -- --room 5     # jump to a room (0-23); add --cut for that path
     cargo test                          # rules, room checks, full playthroughs
     SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy cargo run --release -- --shots shots
     ./build-switch.sh                   # make selvage.nro (needs Docker)
@@ -29,7 +29,14 @@ Saves: `~/.local/share/selvage/save.bin` on PC, `/switch/selvage/save.bin` on Sw
   mashing fails). Meanwhile the eyes come closer, and arrive after 14 seconds.
 - **Pulse** stuns, shatters needles, kills moths, breaks the First's wind-up and
   unties knots. It costs light and everything hears it.
-- **Knots** keep exits laced until pulsed.
+- **Every room has its own rule**: cloth that unravels behind you, holes to dash
+  over, a loom that drags you about, near-total dark, a tide of dark to outrun.
+- **Blades** have tempers. Some keep time; some run to the last thing they heard;
+  jaws snap at noise; long hands turn back when it is loud.
+- **Locks**: knots (pulse), counted knots (in order), iron (trick a needle into
+  shooting it), two plates (your pulse leaves a husk), a reflection that has to
+  sit down. No room can trap you: a test bot solves all of them.
+- **The shears** wait halfway. Pulse at the pin while they are stuck.
 - **Snips** and **needles** hunt noise. **Moths** hunt light and lose you in the
   dark. **Mimics** pose as echoes, but their eyes are open.
 - **Echoes**: your last three lives replay beside you, hold plates, and drop

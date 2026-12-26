@@ -1,10 +1,10 @@
 //! Turns the game's state into light and thread.
-use crate::foes::{Mood, FIRST_HP};
+use crate::foes::{Bite, Hunt, Mood, FIRST_HP, JAW, SCAR};
 use crate::font::{text, Style};
 use crate::gfx::{Color, Frame};
 use crate::life::PULSED;
 use crate::rooms::{self, at, COLS, ROWS, TILE, TOP};
-use crate::{length, Game, Scene, Voice, CUT_AT, FULL, HALF, HEIGHT, MEND_AT, PULSE_COST, PULSE_REACH, REACHED, TRAIL, WIDTH};
+use crate::{length, Game, Scene, Voice, CUT_AT, FULL, HALF, HEIGHT, MEND_AT, PULSE_COST, PULSE_REACH, REACHED, TRAIL, WIDTH, FRAY, KNIT};
 use core::f32::consts::TAU;
 use libm::{cosf, sinf, expf};
 
@@ -98,7 +98,7 @@ impl Game {
 
     /// Thread colour here. A cutter's cloth is always a little bloody.
     fn dye(&self) -> Color {
-        let c = DYES[(self.room / 2).min(DYES.len() - 1)];
+        let c = DYES[self.room * DYES.len() / rooms::ALL.len()];
         if self.cut { c.mix(ALARM, 0.42) } else { c }
     }
 
@@ -212,7 +212,9 @@ impl Game {
         f.blend(false);
         self.grid.draw(f, |x, y| self.seen(x, y), self.dye());
 
+        self.draw_holes(f);
         self.draw_walls(f);
+        self.draw_wind(f);
 
         // Words are woven into the cloth. Only a touch brings them up.
         let life = self.cut as usize * 2 + (self.save.lives >= 5) as usize;
@@ -244,12 +246,15 @@ impl Game {
             text(f, words[cut..].trim_start(), wx, wy + 18.0, &st);
         }
 
-        if let Some(plate) = def.plate {
+        for &plate in def.plate.iter().chain(&def.law.husk).chain(&def.law.mirror) {
             let (x, y) = at(plate);
-            let v = self.seen(x, y).max(if self.pressed { 1.0 } else { 0.0 });
-            let c = if self.pressed { GOLD } else { self.dye().mix(WHITE, 0.4) };
+            let pressed = self.pressed || (def.law.mirror.is_none() && self.held_down(plate));
+            // The far seat glimmers, so you know there is one.
+            let far = if def.law.mirror.is_some() { self.faint(0.45) } else { 0.0 };
+            let v = self.seen(x, y).max(if pressed { 1.0 } else { far });
+            let c = if pressed { GOLD } else { self.dye().mix(WHITE, 0.4) };
             for (r, w) in [(26.0, 1.6), (17.0, 1.1)] {
-                let r = if self.pressed { r * 0.85 } else { r };
+                let r = if pressed { r * 0.85 } else { r };
                 let q = [(x, y - r), (x + r, y), (x, y + r), (x - r, y)];
                 for i in 0..4 {
                     f.line(q[i], q[(i + 1) % 4], w, w, c.alpha(v), c.alpha(v));
@@ -276,7 +281,7 @@ impl Game {
             let v = self.seen(x, y).max(self.faint(0.05));
             self.seam(f, x, y, GOLD, v);
             // Laced shut while any knot holds.
-            for i in 0..self.knots.len() * 4 {
+            for i in 0..(self.knots.len() + self.irons.len()) * 4 + if self.maw.is_some() { 14 } else { 0 } {
                 let a = i as f32 * 0.79 + 0.3;
                 let (c, sn) = (cosf(a) * 46.0, sinf(a) * 46.0);
                 let s = v.max(self.faint(0.3));
@@ -292,7 +297,8 @@ impl Game {
             }
         }
 
-        for &(x, y) in &self.knots {
+        let total = def.knots.len();
+        for (nth, &(x, y)) in self.knots.iter().enumerate() {
             let v = self.seen(x, y).max(self.faint(0.14 + 0.08 * sinf(t * 2.0 + x)));
             let near = length(x - p.x, y - p.y) < 135.0;
             let c = if near { WHITE } else { GOLD };
@@ -308,6 +314,41 @@ impl Game {
             for i in 0..10 {
                 f.line(point(i), point(i + 1), 1.4, 1.4, c.alpha(v), c.alpha(v));
             }
+            if def.law.order {
+                // Beads: which one this is.
+                let n = total - self.knots.len() + nth + 1;
+                for i in 0..n {
+                    let bx = x + (i as f32 - (n as f32 - 1.0) / 2.0) * 13.0;
+                    let (by, r) = (y - 31.0, 4.2);
+                    let v = v.max(self.faint(0.4));
+                    f.quad([(bx, by - r), (bx + r, by), (bx, by + r), (bx - r, by)], [WHITE.alpha(v); 4]);
+                }
+            }
+        }
+        for &(x, y) in &self.irons {
+            let v = self.seen(x, y).max(self.faint(0.22 + 0.08 * sinf(t * 1.3 + x)));
+            f.blend(true);
+            f.glow(x, y, 44.0, BLADE.alpha(v * 0.3));
+            f.blend(false);
+            // Barbed, and it does not move at all.
+            for i in 0..6 {
+                blade(f, x, y, i as f32 * TAU / 6.0 + 0.3, 21.0, 3.6, BLADE.alpha(v));
+            }
+            f.ring(x, y, 12.0, 4.0, BLADE.mix(INK, 0.3).alpha(v));
+        }
+        if let Some((x, y, left)) = self.husk {
+            let v = (left / 1.5).min(1.0) * (0.55 + 0.15 * sinf(t * 6.0));
+            f.blend(true);
+            f.glow(x, y, 70.0, GOLD.alpha(v * 0.5));
+            draw_body(f, &Body { x, y, dir: (1.0, 0.0), stretch: 0.0, tilt: 0.0, look: (0.0, 0.0), open: 0.1, half: HALF, edge: GOLD, fill: GOLD, level: left / crate::HUSK, eyes: WHITE, alpha: v });
+        }
+        if let Some(m) = &self.twin {
+            let v = 0.6 + 0.4 * self.seen(m.x, m.y);
+            let v = if self.p.out && !m.seated { 0.25 } else { v };
+            let shut = m.seated;
+            f.blend(true);
+            f.glow(m.x, m.y, 70.0, PALE.alpha(v * 0.4));
+            draw_body(f, &Body { x: m.x, y: m.y, dir: (1.0, 0.0), stretch: 0.0, tilt: -p.tilt, look: (-p.look.0, p.look.1), open: if shut { 0.1 } else if m.stun > 0.0 { 1.5 } else { 1.0 }, half: HALF, edge: PALE, fill: PALE.mix(INK, 0.5), level: p.light / FULL, eyes: WHITE, alpha: v });
         }
 
         for m in &self.motes {
@@ -415,6 +456,8 @@ impl Game {
             );
         }
 
+        self.draw_maw(f);
+        self.draw_tide(f);
         if !matches!(self.scene, Scene::Dying(_)) {
             self.draw_player(f);
         }
@@ -424,6 +467,163 @@ impl Game {
         }
         if self.scene == Scene::Play {
             self.draw_wick(f);
+        }
+    }
+
+    /// Where there is no cloth, or soon won't be.
+    fn draw_holes(&self, f: &mut Frame) {
+        let gone = |c: i32, r: i32| {
+            if c < 0 || r < 0 || c >= COLS as i32 || r >= ROWS as i32 {
+                return true;
+            }
+            let i = r as usize * COLS + c as usize;
+            self.solid[i] || self.gap[i] || self.fray[i] > FRAY
+        };
+        let void = Color::rgb(2, 1, 6);
+        for i in 0..COLS * ROWS {
+            let (gap, fray) = (self.gap[i], self.fray[i]);
+            if !gap && fray <= 0.0 {
+                continue;
+            }
+            let (col, row) = ((i % COLS) as i32, (i / COLS) as i32);
+            let (l, t) = (col as f32 * TILE, row as f32 * TILE + TOP);
+            let (r, b) = (l + TILE, t + TILE);
+            let mid = (l + TILE / 2.0, t + TILE / 2.0);
+            let v = self.seen(mid.0, mid.1);
+            if !gap && fray <= FRAY {
+                // Going.
+                let k = fray / FRAY;
+                f.quad([(l, t), (r, t), (r, b), (l, b)], [CORAL.alpha(0.3 * k * v.max(0.3)); 4]);
+                continue;
+            }
+            let shut = if gap { 1.0 } else { ((KNIT - fray) / 0.8).clamp(0.0, 1.0) };
+            f.quad([(l, t), (r + 0.5, t), (r + 0.5, b + 0.5), (l, b + 0.5)], [void.alpha(0.96 * shut); 4]);
+            for (dx, dy, a, z) in [(0, -1, (l, t), (r, t)), (0, 1, (l, b), (r, b)), (-1, 0, (l, t), (l, b)), (1, 0, (r, t), (r, b))] {
+                if gone(col + dx, row + dy) {
+                    continue;
+                }
+                let c = CORAL.mix(self.dye(), 0.35);
+                let v = v.max(self.faint(0.1)) * shut;
+                f.line(a, z, 1.2, 1.2, c.alpha(v), c.alpha(v));
+                // Loose ends, stirring over nothing.
+                for k in 0..3 {
+                    let k = (k as f32 + 0.5) / 3.0;
+                    let from = (a.0 + (z.0 - a.0) * k, a.1 + (z.1 - a.1) * k);
+                    let long = 9.0 + 5.0 * sinf(from.0 * 1.7 + from.1 * 2.3);
+                    let sway = sinf(self.time * 2.0 + from.0 * 0.3 + from.1 * 0.2) * 4.0;
+                    let to = (from.0 - dx as f32 * long + dy as f32 * sway, from.1 - dy as f32 * long + dx as f32 * sway);
+                    f.line(from, to, 1.2, 0.3, c.alpha(v), c.alpha(0.0));
+                }
+            }
+        }
+    }
+
+    /// Lint, going where you are being pulled.
+    fn draw_wind(&self, f: &mut Frame) {
+        let w = self.wind();
+        if self.law().drift == 0.0 {
+            return;
+        }
+        let c = self.dye().mix(WHITE, 0.5);
+        for i in 0..70 {
+            let s = i as f32;
+            let near = 0.7 + 0.6 * sinf(s * 1.3).abs();
+            let wrap = |v: f32, m: f32| v - libm::floorf(v / m) * m;
+            let x = wrap(s * 197.3 + self.blown.0 * near * 2.0, WIDTH);
+            let y = wrap(s * 131.9 + self.blown.1 * near * 2.0, HEIGHT);
+            let v = self.seen(x, y).max(self.faint(0.22));
+            f.line((x, y), (x - w.0 * 0.22 * near - 2.0, y - w.1 * 0.22 * near), 1.3, 0.3, c.alpha(v), c.alpha(0.0));
+        }
+    }
+
+    /// The dark that is coming.
+    fn draw_tide(&self, f: &mut Frame) {
+        let edge = self.tide();
+        if edge < -90.0 {
+            return;
+        }
+        let t = self.time;
+        let at = |i: usize| {
+            let y = i as f32 * HEIGHT / 45.0;
+            (edge + sinf(y * 0.031 + t * 2.3) * 15.0 + sinf(y * 0.083 - t * 3.7) * 9.0, y)
+        };
+        let void = Color::rgb(2, 1, 6);
+        f.blend(false);
+        for i in 0..45 {
+            let (a, b) = (at(i), at(i + 1));
+            f.quad([(-60.0, a.1), a, b, (-60.0, b.1)], [void.alpha(0.97); 4]);
+            f.quad([a, (a.0 + 46.0, a.1), (b.0 + 46.0, b.1), b], [void.alpha(0.8), void.alpha(0.0), void.alpha(0.0), void.alpha(0.8)]);
+            f.line(a, b, 1.6, 1.6, ALARM.alpha(0.8), ALARM.alpha(0.8));
+            // It reaches.
+            let long = 26.0 + 30.0 * (0.5 + 0.5 * sinf(t * 3.1 + i as f32 * 1.9));
+            f.line(a, (a.0 + long, a.1 + sinf(t * 2.0 + i as f32) * 10.0), 1.8, 0.2, ALARM.alpha(0.7), ALARM.alpha(0.0));
+        }
+        for i in 0..9 {
+            // Things in it, keeping up.
+            let s = i as f32;
+            let (x, y) = (edge - 40.0 - 26.0 * sinf(s * 5.1).abs(), 50.0 + s * 76.0 + sinf(t * 0.9 + s) * 18.0);
+            if sinf(t * (1.1 + s * 0.17) + s * 3.0) < 0.93 {
+                for side in [-1.0, 1.0] {
+                    let x = x + side * 8.0;
+                    f.quad([(x - 5.0, y), (x, y - 3.4), (x + 5.0, y), (x, y + 3.4)], [ALARM.alpha(0.85); 4]);
+                }
+            }
+        }
+    }
+
+    /// The great shears, and what they have done to the cloth.
+    fn draw_maw(&self, f: &mut Frame) {
+        let t = self.time;
+        for s in &self.scars {
+            let v = ((SCAR - s.age) / 1.2).clamp(0.0, 1.0);
+            let ((dx, dy), long) = crate::toward(s.a, s.b);
+            f.blend(false);
+            f.line(s.a, s.b, 11.0 * v, 11.0 * v, Color::rgb(2, 1, 6).alpha(v), Color::rgb(2, 1, 6).alpha(v));
+            for side in [-1.0, 1.0] {
+                let off = |p: (f32, f32), w: f32| (p.0 - dy * side * w, p.1 + dx * side * w);
+                f.line(off(s.a, 11.0 * v), off(s.b, 11.0 * v), 1.4, 1.4, ALARM.alpha(v), ALARM.alpha(v));
+                for i in 0..(long / 24.0) as usize {
+                    let d = i as f32 * 24.0 + 8.0;
+                    let p = (s.a.0 + dx * d, s.a.1 + dy * d);
+                    f.line(off(p, 11.0 * v), off(p, 2.0 + sinf(t * 3.0 + d) * 3.0), 1.1, 0.3, CORAL.alpha(v), CORAL.alpha(0.0));
+                }
+            }
+        }
+        let Some(m) = &self.maw else { return };
+        let angle = libm::atan2f(m.dir.1, m.dir.0);
+        let (open, c) = match m.hunt {
+            Hunt::Hover(_) => (0.3 + 0.14 * sinf(t * 3.0), BLADE),
+            Hunt::Aim(t) => (0.95 - t * 0.5, ALARM.mix(WHITE, 0.2)),
+            Hunt::Cut(_) => (0.05, WHITE),
+            Hunt::Stuck(_) => (0.08 + 0.03 * sinf(t * 60.0), BLADE.mix(INK, 0.3)),
+        };
+        let c = c.mix(WHITE, m.flash);
+        f.blend(true);
+        f.glow(m.x, m.y, 210.0, c.alpha(0.22 + m.flash * 0.3));
+        f.blend(false);
+        if let Hunt::Aim(left) = m.hunt {
+            // Where the cut will fall. It settles, then it comes.
+            let (w, a) = if left < 0.2 { (3.0, 0.95) } else { (1.0, 0.45) };
+            let end = (m.x + m.dir.0 * 1500.0, m.y + m.dir.1 * 1500.0);
+            f.line((m.x, m.y), end, w, w, ALARM.alpha(a), ALARM.alpha(a * 0.5));
+        }
+        for side in [-1.0, 1.0] {
+            blade(f, m.x, m.y, angle + side * open, 118.0, 15.0, c);
+            let a = angle + core::f32::consts::PI - side * (open * 0.6 + 0.32);
+            let (x, y) = (m.x + cosf(a) * 62.0, m.y + sinf(a) * 62.0);
+            f.line((m.x, m.y), (x, y), 6.0, 4.0, c, c);
+            f.ring(x, y, 27.0, 9.0, c);
+            f.ring(x, y, 27.0, 4.0, c);
+        }
+        // The pin. One stitch gone for every time you found it.
+        let stuck = matches!(m.hunt, Hunt::Stuck(_));
+        let pin = if stuck { GOLD } else { INK };
+        f.blend(true);
+        f.glow(m.x, m.y, if stuck { 62.0 + 14.0 * sinf(t * 14.0) } else { 0.1 }, GOLD.alpha(if stuck { 0.9 } else { 0.0 }));
+        f.blend(false);
+        for i in 0..m.hp {
+            let a = i as f32 * TAU / m.hp as f32 + t * 0.8;
+            f.line((m.x, m.y), (m.x + cosf(a) * 15.0, m.y + sinf(a) * 15.0), 3.0, 3.0, pin, pin);
         }
     }
 
@@ -573,6 +773,48 @@ impl Game {
             for i in 0..4 {
                 blade(f, s.x, s.y, t * 11.0 + i as f32 * TAU / 4.0, 31.0, 6.5, BLADE.mix(WHITE, 0.4).alpha(v));
             }
+        }
+        for s in &self.stalkers {
+            let (x, y) = s.at();
+            let hot = s.alert > 0.0;
+            let v = self.seen(x, y).max(self.faint(if hot { 0.6 } else { 0.16 }));
+            let c = if hot { ALARM.mix(WHITE, 0.25) } else { BLADE };
+            for (a, b) in [(s.a, (x, y)), ((x, y), s.b)] {
+                f.line(a, b, 1.0, 1.0, c.alpha(self.seen(a.0, a.1).max(self.faint(0.06)) * 0.4), c.alpha(self.seen(b.0, b.1).max(self.faint(0.06)) * 0.4));
+            }
+            f.blend(true);
+            f.glow(x, y, 66.0, c.alpha(v * 0.4));
+            f.blend(false);
+            // Three teeth, leaning the way it runs.
+            for i in 0..3 {
+                blade(f, x, y, t * if hot { 17.0 } else { 5.0 } + i as f32 * TAU / 3.0, 35.0, 8.0, c.alpha(v));
+            }
+        }
+        for j in &self.jaws {
+            let (open, c, least) = match j.bite {
+                Bite::Open => (0.95 + sinf(t * 1.6 + j.x) * 0.06, BLADE, 0.14),
+                Bite::Wind(t) => (0.95 + (0.26 - t) * 1.6, ALARM, 0.7),
+                Bite::Snap(_) => (0.03, WHITE, 1.0),
+                Bite::Shut(t) => (0.03 + (0.5 - t).max(0.0) * 1.6, BLADE.mix(INK, 0.35), 0.35),
+            };
+            let v = self.seen(j.x, j.y).max(self.faint(least));
+            for up in [-1.0, 1.0] {
+                // Two jaws facing, hinged at either side of the way through.
+                let hinge = j.y + up * JAW * open;
+                f.line((j.x - 13.0, hinge), (j.x + 13.0, hinge), 3.2, 3.2, c.alpha(v), c.alpha(v));
+                for i in -1..=1 {
+                    blade(f, j.x + i as f32 * 11.0, hinge, -up * TAU / 4.0, 26.0, 5.0, c.alpha(v));
+                }
+            }
+        }
+        for b in &self.hands {
+            let tip = (b.x + cosf(b.angle) * b.reach, b.y + sinf(b.angle) * b.reach);
+            let v = self.seen(b.x + (tip.0 - b.x) * 0.6, b.y + (tip.1 - b.y) * 0.6).max(self.faint(0.3));
+            f.blend(true);
+            f.glow(tip.0, tip.1, 50.0, BLADE.alpha(v * 0.35));
+            f.blend(false);
+            blade(f, b.x, b.y, b.angle, b.reach, 11.0, BLADE.mix(WHITE, 0.3).alpha(v));
+            f.ring(b.x, b.y, 15.0, 5.0, BLADE.alpha(v));
         }
         for n in &self.needles {
             let aiming = n.aim > 0.0;

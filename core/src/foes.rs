@@ -48,6 +48,88 @@ pub struct Shear {
     pub y: f32,
 }
 
+/// The same blade, off its thread. It goes to the last thing it heard.
+pub struct Stalker {
+    pub a: (f32, f32),
+    pub b: (f32, f32),
+    /// Where along the rail, 0 to 1, and where it wants to be.
+    pub k: f32,
+    pub goal: f32,
+    pub v: f32,
+    /// Seconds before it gives up and paces.
+    pub alert: f32,
+}
+
+impl Stalker {
+    pub fn at(&self) -> (f32, f32) {
+        (self.a.0 + (self.b.0 - self.a.0) * self.k, self.a.1 + (self.b.1 - self.a.1) * self.k)
+    }
+}
+
+pub const JAW: f32 = 62.0;
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Bite {
+    Open,
+    Wind(f32),
+    Snap(f32),
+    Shut(f32),
+}
+pub struct Jaw {
+    pub x: f32,
+    pub y: f32,
+    pub bite: Bite,
+    /// How long you have been standing in it.
+    pub taste: f32,
+}
+
+/// A long blade turning about a pin. Loud noise turns it back.
+pub struct Hand {
+    pub x: f32,
+    pub y: f32,
+    pub reach: f32,
+    pub angle: f32,
+    pub speed: f32,
+    pub want: f32,
+    pub rest: f32,
+}
+
+/// Your reflection.
+pub struct Twin {
+    pub x: f32,
+    pub y: f32,
+    pub stun: f32,
+    pub seated: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Hunt {
+    Hover(f32),
+    /// Lines up a cut. The line locks before the end.
+    Aim(f32),
+    Cut(f32),
+    /// Buried in the wall, with its pin showing.
+    Stuck(f32),
+}
+pub const MAW_HP: u32 = 5;
+/// The great shears.
+pub struct Maw {
+    pub x: f32,
+    pub y: f32,
+    pub dir: (f32, f32),
+    pub from: (f32, f32),
+    pub hp: u32,
+    pub hunt: Hunt,
+    pub chain: u32,
+    pub flash: f32,
+}
+/// Where it has cut the cloth.
+pub struct Scar {
+    pub a: (f32, f32),
+    pub b: (f32, f32),
+    pub age: f32,
+}
+pub const SCAR: f32 = 7.0;
+
 /// A rooted needle that shoots at whatever it hears.
 pub struct Needle {
     pub x: f32,

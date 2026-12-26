@@ -135,6 +135,13 @@ fn shots(canvas: &mut WindowCanvas, dir: &str) -> Result<(), String> {
         run(&mut game, 28, go);
         snap(&mut game, &format!("room{room}b"))?;
     }
+    // The boss halfway: aiming, then stuck with its cuts behind it.
+    let mut game = Game::new(None);
+    game.start(10);
+    for i in 0..5 {
+        run(&mut game, 62, Input { move_x: [0.4, -0.3][i % 2], move_y: [0.8, -0.8][i % 2], ..Default::default() });
+        snap(&mut game, &format!("maw{i}"))?;
+    }
     for (name, frames) in [("dark1", 60 * 11), ("dark2", 60 * 18)] {
         let mut game = Game::new(None);
         game.start(10);

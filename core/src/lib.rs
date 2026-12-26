@@ -17,12 +17,12 @@ mod tests;
 
 use alloc::{vec, vec::Vec};
 use audio::{Sfx, Synth};
-use foes::{First, Mimic, Mood, Moth, Needle, Shear, Shot, Snip};
+use foes::{Bite, First, Hand, Hunt, Jaw, Maw, Mimic, Mood, Moth, Needle, Scar, Shear, Shot, Snip, Stalker, Twin, JAW, MAW_HP, SCAR};
 use gfx::{Color, Frame};
 use grid::Grid;
 use libm::{atan2f, cosf, expf, sinf, sqrtf};
 use life::{Life, Save, DASHED, PULSED};
-use rooms::{at, COLS, ROWS, TILE, TOP};
+use rooms::{at, Law, COLS, PLAIN, ROWS, TILE, TOP};
 
 pub const WIDTH: f32 = 1280.0;
 pub const HEIGHT: f32 = 720.0;
@@ -43,6 +43,11 @@ const PULSE_WAIT: f32 = 0.6;
 const STILL: f32 = 1.4;
 /// Seconds in the dark before it reaches you.
 const REACHED: f32 = 14.0;
+/// Seconds for trodden cloth to give way, and to knit again.
+const FRAY: f32 = 0.8;
+const KNIT: f32 = 6.0;
+/// How long a husk stands.
+const HUSK: f32 = 9.0;
 pub const MEND_AT: (f32, f32) = (330.0, 560.0);
 pub const CUT_AT: (f32, f32) = (950.0, 560.0);
 const FULL: f32 = 100.0;
@@ -152,6 +157,8 @@ struct Player {
     heat: f32,
     /// Seconds spent in the dark. Something is counting them.
     dread: f32,
+    /// Getting up after a fall.
+    dazed: f32,
 }
 
 pub struct Game {
@@ -185,6 +192,22 @@ pub struct Game {
     mimics: Vec<Mimic>,
     moths: Vec<Moth>,
     knots: Vec<(f32, f32)>,
+    irons: Vec<(f32, f32)>,
+    stalkers: Vec<Stalker>,
+    jaws: Vec<Jaw>,
+    hands: Vec<Hand>,
+    twin: Option<Twin>,
+    maw: Option<Maw>,
+    scars: Vec<Scar>,
+    /// What a pulse left standing, and for how long.
+    husk: Option<(f32, f32, f32)>,
+    gap: Vec<bool>,
+    /// Seconds since each tile was trodden, or 0.
+    fray: Vec<f32>,
+    /// Last firm ground.
+    firm: (f32, f32),
+    /// How far the loom has pulled, for drawing.
+    blown: (f32, f32),
     balk: f32,
     shots: Vec<Shot>,
     first: Option<First>,
@@ -261,6 +284,7 @@ impl Game {
                 out: false,
                 heat: 0.0,
                 dread: 0.0,
+                dazed: 0.0,
             },
             room: 0,
             life: Life::default(),
@@ -280,6 +304,18 @@ impl Game {
             mimics: Vec::new(),
             moths: Vec::new(),
             knots: Vec::new(),
+            irons: Vec::new(),
+            stalkers: Vec::new(),
+            jaws: Vec::new(),
+            hands: Vec::new(),
+            twin: None,
+            maw: None,
+            scars: Vec::new(),
+            husk: None,
+            gap: vec![false; COLS * ROWS],
+            fray: vec![0.0; COLS * ROWS],
+            firm: (0.0, 0.0),
+            blown: (0.0, 0.0),
             balk: 0.0,
             shots: Vec::new(),
             first: None,
@@ -322,11 +358,22 @@ impl Game {
         self.mimics.clear();
         self.moths.clear();
         self.knots.clear();
+        self.irons.clear();
+        self.stalkers.clear();
+        self.jaws.clear();
+        self.hands.clear();
+        self.twin = None;
+        self.maw = None;
+        self.scars.clear();
+        self.husk = None;
+        self.gap.fill(false);
+        self.fray.fill(0.0);
         self.p.still = 0.0;
         self.p.ember = 1.0;
         self.p.out = false;
         self.p.heat = 0.0;
         self.p.dread = 0.0;
+        self.p.dazed = 0.0;
         self.shots.clear();
         self.first = None;
         self.lit.fill(0.0);
@@ -365,10 +412,12 @@ impl Game {
         for row in 0..ROWS {
             for col in 0..COLS {
                 self.solid[row * COLS + col] = rooms::is_wall(def, col, row);
+                self.gap[row * COLS + col] = def.gaps.iter().any(|&g| rooms::inside(g, col, row));
             }
         }
         (self.p.x, self.p.y) = at(def.spawn);
         (self.p.vx, self.p.vy) = (0.0, 0.0);
+        self.firm = at(def.spawn);
         self.p.dash_left = -1.0;
         self.trail.fill((self.p.x, self.p.y));
         self.life.rooms.push(Vec::new());
@@ -401,6 +450,25 @@ impl Game {
             self.moths.push(Moth { x, y, home: (x, y), dead: false });
         }
         self.knots.extend(def.knots.iter().map(|&k| at(k)));
+        self.irons.extend(def.irons.iter().map(|&k| at(k)));
+        for &(a, b) in def.stalkers {
+            self.stalkers.push(Stalker { a: at(a), b: at(b), k: 0.0, goal: 1.0, v: 0.0, alert: 0.0 });
+        }
+        for &j in def.jaws {
+            let (x, y) = at(j);
+            self.jaws.push(Jaw { x, y, bite: Bite::Open, taste: 0.0 });
+        }
+        for &(p, reach, want) in def.hands {
+            let (x, y) = at(p);
+            self.hands.push(Hand { x, y, reach: reach * TILE, angle: 1.57, speed: 0.0, want, rest: 0.0 });
+        }
+        if def.law.mirror.is_some() {
+            self.twin = Some(Twin { x: WIDTH - self.p.x, y: self.p.y, stun: 0.0, seated: false });
+        }
+        if def.law.maw {
+            let (x, y) = at((31, 11));
+            self.maw = Some(Maw { x, y, dir: (-1.0, 0.0), from: (x, y), hp: MAW_HP, hunt: Hunt::Hover(2.0), chain: 0, flash: 0.0 });
+        }
         for (life, l) in self.save.recent.iter().enumerate() {
             if let Some(s) = l.rooms.get(room).and_then(|r| r.first()) {
                 self.echoes.push(Echo { life, x: s.x as f32, y: s.y as f32, at: 0, dash: 0.0, gone: false });
@@ -500,6 +568,21 @@ impl Game {
                 aimed = true;
             }
         }
+        for s in &mut self.stalkers {
+            let (dx, dy) = (s.b.0 - s.a.0, s.b.1 - s.a.1);
+            let k = (((x - s.a.0) * dx + (y - s.a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+            // Blades feel it down the rail, further than ears would.
+            if length(s.a.0 + dx * k - x, s.a.1 + dy * k - y) < reach + 170.0 {
+                heard |= s.alert <= 0.0;
+                (s.goal, s.alert) = (k, 2.6);
+            }
+        }
+        for j in &mut self.jaws {
+            if j.bite == Bite::Open && length(j.x - x, j.y - y) < reach.min(150.0) {
+                j.bite = Bite::Wind(0.26);
+                aimed = true;
+            }
+        }
         if heard {
             self.synth.play(Sfx::Alert, pan(x));
         }
@@ -566,12 +649,50 @@ impl Game {
         (x, y, hx, hy)
     }
 
+    fn law(&self) -> Law {
+        if self.scene == Scene::Title { PLAIN } else { rooms::ALL[self.room].law }
+    }
+
+    /// Is there nothing here to stand on?
+    fn hole(&self, x: f32, y: f32) -> bool {
+        let (col, row) = ((x / TILE) as i32, libm::floorf((y - TOP) / TILE) as i32);
+        if col < 0 || row < 0 || col >= COLS as i32 || row >= ROWS as i32 {
+            return false;
+        }
+        let i = row as usize * COLS + col as usize;
+        self.gap[i] || self.fray[i] > FRAY
+    }
+
+    /// Where the loom is pulling right now.
+    fn wind(&self) -> (f32, f32) {
+        let force = self.law().drift;
+        if force == 0.0 {
+            return (0.0, 0.0);
+        }
+        let t = self.room_time / 3.0;
+        let (turn, part) = (libm::floorf(t), t - libm::floorf(t));
+        let swell = (sinf(part * core::f32::consts::PI) * 1.7).min(1.0) * force;
+        let a = turn * 2.2;
+        (cosf(a) * swell, sinf(a) * swell)
+    }
+
+    /// Where the dark has got to.
+    fn tide(&self) -> f32 {
+        let speed = self.law().tide;
+        if speed == 0.0 { -1000.0 } else { self.room_time * speed - 260.0 }
+    }
+
+    fn laced(&self) -> bool {
+        !self.knots.is_empty() || !self.irons.is_empty() || self.maw.is_some()
+    }
+
     fn sight(&self) -> f32 {
         if self.p.out {
             // Each spark shows the room for an instant.
             return 26.0 + 210.0 * self.p.flash;
         }
-        (95.0 + self.p.light * 1.15) * (0.2 + 0.8 * self.p.ember)
+        let blind = if self.law().blind { 0.4 } else { 1.0 };
+        (95.0 + self.p.light * 1.15) * (0.2 + 0.8 * self.p.ember) * blind
     }
 
     /// How visible a point is, 0 to 1: near the player, or recently touched.
@@ -652,6 +773,7 @@ impl Game {
             self.shake = self.shake.max(3.0);
             self.synth.play(Sfx::Dash, pan(x));
             self.noise(x, y, 300.0);
+            self.turn_hands();
             let back = atan2f(-self.p.dir.1, -self.p.dir.0);
             for _ in 0..20 {
                 let (a, s) = (back + (self.random() - 0.5) * 1.1, 160.0 + self.random() * 520.0);
@@ -677,6 +799,7 @@ impl Game {
             self.burst(x, y, 26, 420.0, draw::GOLD);
             self.synth.play(Sfx::Pulse, pan(x));
             self.noise(x, y, 760.0);
+            self.turn_hands();
             self.snap(x, y);
         }
     }
@@ -738,13 +861,53 @@ impl Game {
         for (x, y) in kills {
             self.fell(x, y);
         }
+        if let Some(t) = self.twin.as_mut().filter(|t| near(t.x, t.y, PULSE_REACH)) {
+            t.stun = 1.2;
+        }
+        if self.law().husk.is_some() && self.scene == Scene::Play {
+            self.husk = Some((x, y, HUSK));
+        }
+        if let Some(m) = &mut self.maw {
+            if near(m.x, m.y, 145.0) && matches!(m.hunt, Hunt::Stuck(_)) {
+                m.hp -= 1;
+                m.flash = 1.0;
+                m.chain = if m.hp <= 2 { 1 } else { 0 };
+                m.hunt = Hunt::Hover(0.7);
+                let (mx, my) = (m.x, m.y);
+                self.shake = 14.0;
+                self.motes.push(Mote { x: mx, y: my, light: 14.0 });
+                self.burst(mx, my, 60, 700.0, draw::BLADE);
+                self.synth.play(Sfx::Kill, pan(mx));
+                self.synth.play(Sfx::Clash, pan(mx));
+                if self.maw.as_ref().is_some_and(|m| m.hp == 0) {
+                    self.maw = None;
+                    self.scars.clear();
+                    self.motes.push(Mote { x: mx, y: my, light: 40.0 });
+                    self.burst(mx, my, 120, 900.0, draw::WHITE);
+                    self.wave(mx, my, 1.6, Voice::Own);
+                    self.shake = 24.0;
+                    self.synth.play(Sfx::Seam, 0.0);
+                    self.synth.play(Sfx::Bell, 0.0);
+                }
+            }
+        }
+        if self.law().order && self.knots.iter().skip(1).any(|k| near(k.0, k.1, 135.0)) && !near(self.knots[0].0, self.knots[0].1, 135.0) {
+            // Out of turn. Every knot pulls tight again.
+            self.knots = rooms::ALL[self.room].knots.iter().map(|&k| at(k)).collect();
+            self.synth.play(Sfx::Refuse, 0.0);
+            self.shake = self.shake.max(9.0);
+            for (kx, ky) in self.knots.clone() {
+                self.wave(kx, ky, 0.35, Voice::Echo);
+            }
+            return;
+        }
         let loose: Vec<_> = self.knots.iter().copied().filter(|k| near(k.0, k.1, 135.0)).collect();
         self.knots.retain(|k| !near(k.0, k.1, 135.0));
         for (kx, ky) in &loose {
             self.burst(*kx, *ky, 34, 420.0, draw::GOLD);
             self.synth.play(Sfx::Plate, pan(*kx));
         }
-        if !loose.is_empty() && self.knots.is_empty() {
+        if !loose.is_empty() && !self.laced() {
             self.synth.play(Sfx::Seam, 0.0);
             self.shake = self.shake.max(9.0);
         }
@@ -756,6 +919,13 @@ impl Game {
                 f.flash = 0.2;
                 self.synth.play(Sfx::Clash, pan(x));
             }
+        }
+    }
+
+    fn turn_hands(&mut self) {
+        for h in self.hands.iter_mut().filter(|h| h.rest <= 0.0) {
+            h.want = -h.want;
+            h.rest = 0.6;
         }
     }
 
@@ -799,6 +969,15 @@ impl Game {
             self.step_foes();
         }
         if self.scene == Scene::Play {
+            self.step_law();
+        }
+        if self.scene == Scene::Play {
+            self.step_blades();
+        }
+        if self.scene == Scene::Play {
+            self.step_maw();
+        }
+        if self.scene == Scene::Play {
             self.step_first();
         }
         if self.scene == Scene::Play {
@@ -809,6 +988,8 @@ impl Game {
 
     fn step_player(&mut self, mx: f32, my: f32, sneak: bool) {
         let h = STEP;
+        self.p.dazed -= h;
+        let (mx, my) = if self.p.dazed > 0.0 { (0.0, 0.0) } else { (mx, my) };
         let p = &mut self.p;
         p.dash_wait -= h;
         p.pulse_wait -= h;
@@ -830,7 +1011,17 @@ impl Game {
             p.vy += (my * top - p.vy) * k;
         }
         let (x, y, vx, vy) = (p.x, p.y, p.vx, p.vy);
-        let (nx, ny, hx, hy) = self.slide(x, y, vx * h, vy * h, HALF);
+        let wind = self.wind();
+        self.blown = (self.blown.0 + wind.0 * h, self.blown.1 + wind.1 * h);
+        let (nx, ny, hx, hy) = self.slide(x, y, (vx + wind.0) * h, (vy + wind.1) * h, HALF);
+        if let Some(t) = self.twin.take() {
+            let mut t = t;
+            t.stun -= h;
+            if t.stun <= 0.0 && !t.seated {
+                (t.x, t.y, _, _) = self.slide(t.x, t.y, -vx * h, vy * h, HALF);
+            }
+            self.twin = Some(t);
+        }
         let p = &mut self.p;
         (p.x, p.y) = (nx, ny);
         let impact = if hx { vx.abs() } else { 0.0 }.max(if hy { vy.abs() } else { 0.0 });
@@ -1136,7 +1327,8 @@ impl Game {
                     fired.push((n.x, n.y, n.angle));
                 }
             }
-            if struck(n.x, n.y) {
+            // Where there is iron to cut, they are part of the lock.
+            if self.irons.is_empty() && struck(n.x, n.y) {
                 n.dead = true;
                 kills.push((n.x, n.y));
             }
@@ -1178,6 +1370,279 @@ impl Game {
         if let Some((amount, from)) = hit {
             self.hurt(amount, from);
         }
+    }
+
+    /// Whatever is wrong with this room.
+    fn step_law(&mut self) {
+        let h = STEP;
+        let law = self.law();
+        let (x, y) = (self.p.x, self.p.y);
+        if let Some(k) = &mut self.husk {
+            k.2 -= h;
+            if k.2 <= 0.0 {
+                let (hx, hy, _) = *k;
+                self.husk = None;
+                self.burst(hx, hy, 24, 260.0, draw::GOLD);
+            }
+        }
+
+        if law.unravel {
+            for f in self.fray.iter_mut().filter(|f| **f > 0.0) {
+                *f += h;
+                if *f > KNIT {
+                    *f = 0.0;
+                }
+            }
+            let near = |p: (u8, u8)| length(at(p).0 - x, at(p).1 - y) < 80.0;
+            let def = &rooms::ALL[self.room];
+            let (col, row) = ((x / TILE) as usize, ((y - TOP) / TILE) as usize);
+            let f = &mut self.fray[(row * COLS + col).min(COLS * ROWS - 1)];
+            // The edges of the room hold: where you came in, where you leave.
+            if *f == 0.0 && !near(def.spawn) && !def.exit.is_some_and(near) {
+                *f = h;
+            }
+        }
+        if self.p.dash_left <= -0.03 {
+            if self.hole(x, y) {
+                return self.fall();
+            }
+            let r = 26.0;
+            if ![(-r, -r), (r, -r), (-r, r), (r, r)].iter().any(|d| self.hole(x + d.0, y + d.1)) {
+                self.firm = (x, y);
+            }
+        }
+
+        if x < self.tide() && !self.immortal {
+            self.p.light -= 60.0 * h;
+            self.shake = self.shake.max(4.0);
+            if self.random() < 0.15 {
+                let a = self.random() * 6.28;
+                self.spark(x, y, a, 160.0, 0.5, draw::CORAL);
+            }
+            if self.p.light <= 0.0 {
+                self.p.light = 0.0;
+                return self.die();
+            }
+        }
+
+        if let (Some(seat), Some(t)) = (law.mirror, &mut self.twin) {
+            let (sx, sy) = at(seat);
+            if !t.seated && length(t.x - sx, t.y - sy) < 24.0 {
+                t.seated = true;
+                (t.x, t.y) = (sx, sy);
+                self.synth.play(Sfx::Bell, pan(sx));
+                self.synth.play(Sfx::Seam, pan(sx));
+                self.wave(sx, sy, 0.9, Voice::Echo);
+            } else if !t.seated && length(t.x - x, t.y - y) < 28.0 {
+                // Nothing cuts through yourself.
+                let from = (t.x, t.y);
+                self.p.dash_left = -1.0;
+                self.hurt(24.0, from);
+            }
+        }
+    }
+
+    /// Through the cloth, and back to the last place that held.
+    fn fall(&mut self) {
+        if self.immortal {
+            return;
+        }
+        let (x, y) = (self.p.x, self.p.y);
+        self.burst(x, y, 30, 300.0, draw::CORAL);
+        self.synth.play(Sfx::Hurt, pan(x));
+        self.shake = self.shake.max(12.0);
+        self.p.light -= 18.0;
+        if self.p.light <= 0.0 {
+            self.p.light = 0.0;
+            return self.die();
+        }
+        (self.p.x, self.p.y) = self.firm;
+        (self.p.vx, self.p.vy) = (0.0, 0.0);
+        self.p.safe = 1.2;
+        self.p.dazed = 0.5;
+        self.p.dash_wait = 0.5;
+        self.trail.fill(self.firm);
+        for i in 0..self.fray.len() {
+            let (tx, ty) = (((i % COLS) as f32 + 0.5) * TILE, ((i / COLS) as f32 + 0.5) * TILE + TOP);
+            if length(tx - self.firm.0, ty - self.firm.1) < 90.0 {
+                self.fray[i] = 0.0;
+            }
+        }
+    }
+
+    fn step_blades(&mut self) {
+        let h = STEP;
+        let me = (self.p.x, self.p.y);
+        let mut hit: Option<(f32, (f32, f32))> = None;
+        for s in &mut self.stalkers {
+            s.alert -= h;
+            let long = length(s.b.0 - s.a.0, s.b.1 - s.a.1);
+            if s.alert <= 0.0 && (s.k - s.goal).abs() * long < 6.0 {
+                // Nothing to hear. It paces.
+                s.goal = if s.k > 0.5 { 0.0 } else { 1.0 };
+            }
+            let top = if s.alert > 0.0 { 420.0 } else { 120.0 };
+            let gap = (s.goal - s.k) * long;
+            s.v += ((gap * 7.0).clamp(-top, top) - s.v) * ease(9.0);
+            s.k = (s.k + s.v * h / long).clamp(0.0, 1.0);
+            let (x, y) = s.at();
+            if length(x - me.0, y - me.1) < 40.0 {
+                hit = Some((34.0, (x, y)));
+            }
+        }
+        let mut bit = Vec::new();
+        for j in &mut self.jaws {
+            let inside = length(j.x - me.0, j.y - me.1) < JAW;
+            j.taste = if inside { j.taste + h } else { 0.0 };
+            j.bite = match j.bite {
+                Bite::Open if j.taste > 1.1 => Bite::Wind(0.26),
+                Bite::Open => Bite::Open,
+                Bite::Wind(t) if t > 0.0 => Bite::Wind(t - h),
+                Bite::Wind(_) => {
+                    bit.push((j.x, j.y));
+                    Bite::Snap(0.14)
+                }
+                Bite::Snap(t) if t > 0.0 => {
+                    if inside {
+                        hit = Some((34.0, (j.x, j.y)));
+                    }
+                    Bite::Snap(t - h)
+                }
+                Bite::Snap(_) => Bite::Shut(0.95),
+                Bite::Shut(t) if t > 0.0 => Bite::Shut(t - h),
+                Bite::Shut(_) => Bite::Open,
+            };
+        }
+        for (x, y) in bit {
+            self.synth.play(Sfx::Clash, pan(x));
+            self.shake = self.shake.max(5.0);
+            self.wave(x, y, 0.4, Voice::Echo);
+        }
+        for b in &mut self.hands {
+            b.rest -= h;
+            b.speed += (b.want - b.speed) * ease(3.5);
+            b.angle += b.speed * h;
+            let (c, s) = (cosf(b.angle), sinf(b.angle));
+            let (dx, dy) = (me.0 - b.x, me.1 - b.y);
+            let along = (dx * c + dy * s).clamp(20.0, b.reach);
+            let (nx, ny) = (b.x + c * along, b.y + s * along);
+            if length(me.0 - nx, me.1 - ny) < 22.0 {
+                hit = Some((28.0, (nx, ny)));
+            }
+        }
+        // Iron gives to iron.
+        let shots: Vec<_> = self.shots.iter().map(|s| (s.x, s.y)).collect();
+        let cut: Vec<_> = self.irons.iter().copied().filter(|i| shots.iter().any(|s| length(s.0 - i.0, s.1 - i.1) < 26.0)).collect();
+        if !cut.is_empty() {
+            self.irons.retain(|i| !cut.contains(i));
+            for (x, y) in cut {
+                self.burst(x, y, 44, 520.0, draw::BLADE);
+                self.wave(x, y, 0.5, Voice::Echo);
+                self.synth.play(Sfx::Plate, pan(x));
+                self.synth.play(Sfx::Clash, pan(x));
+            }
+            if !self.laced() {
+                self.synth.play(Sfx::Seam, 0.0);
+            }
+        }
+        if let Some((amount, from)) = hit {
+            self.hurt(amount, from);
+        }
+    }
+
+    fn step_maw(&mut self) {
+        let h = STEP;
+        let me = (self.p.x, self.p.y);
+        self.scars.retain_mut(|s| {
+            s.age += h;
+            s.age < SCAR
+        });
+        let on_scar = self.scars.iter().find_map(|s| {
+            let (dx, dy) = (s.b.0 - s.a.0, s.b.1 - s.a.1);
+            let k = (((me.0 - s.a.0) * dx + (me.1 - s.a.1) * dy) / (dx * dx + dy * dy).max(1.0)).clamp(0.0, 1.0);
+            let q = (s.a.0 + dx * k, s.a.1 + dy * k);
+            (s.age > 0.25 && length(q.0 - me.0, q.1 - me.1) < 19.0).then_some(q)
+        });
+        if let Some(q) = on_scar {
+            self.hurt(14.0, q);
+            if self.scene != Scene::Play {
+                return;
+            }
+        }
+        let Some(mut m) = self.maw.take() else { return };
+        m.flash *= expf(-5.0 * h);
+        let (dir, d) = toward((m.x, m.y), me);
+        let rage = (MAW_HP - m.hp) as f32;
+        m.hunt = match m.hunt {
+            Hunt::Hover(t) => {
+                // Hangs back, swinging round to where you will be.
+                let near = ((d - 330.0) / 120.0).clamp(-1.0, 1.0);
+                let v = 170.0 + rage * 22.0;
+                (m.x, m.y, _, _) = self.slide(m.x, m.y, (dir.0 * near - dir.1 * 0.7) * v * h, (dir.1 * near + dir.0 * 0.7) * v * h, 20.0);
+                m.dir = dir;
+                if t > 0.0 {
+                    Hunt::Hover(t - h)
+                } else {
+                    self.synth.play(Sfx::Aim, pan(m.x));
+                    Hunt::Aim(0.78 - rage * 0.07)
+                }
+            }
+            Hunt::Aim(t) if t > 0.0 => {
+                if t > 0.2 {
+                    let lead = (me.0 + self.p.vx * 0.22, me.1 + self.p.vy * 0.22);
+                    m.dir = toward((m.x, m.y), lead).0;
+                }
+                Hunt::Aim(t - h)
+            }
+            Hunt::Aim(_) => {
+                m.from = (m.x, m.y);
+                self.synth.play(Sfx::Dash, pan(m.x));
+                self.synth.play(Sfx::Fire, pan(m.x));
+                Hunt::Cut(1.4)
+            }
+            Hunt::Cut(t) => {
+                let v = 1250.0 * h;
+                let (x, y, hx, hy) = self.slide(m.x, m.y, m.dir.0 * v, m.dir.1 * v, 20.0);
+                (m.x, m.y) = (x, y);
+                if hx || hy || t <= 0.0 {
+                    self.scars.push(Scar { a: m.from, b: (x, y), age: 0.0 });
+                    self.wave(x, y, 0.8, Voice::Echo);
+                    self.synth.play(Sfx::Clash, pan(x));
+                    self.shake = self.shake.max(14.0);
+                    if m.chain > 0 {
+                        m.chain -= 1;
+                        Hunt::Aim(0.5)
+                    } else {
+                        Hunt::Stuck(2.1 - rage * 0.16)
+                    }
+                } else {
+                    Hunt::Cut(t - h)
+                }
+            }
+            Hunt::Stuck(t) if t > 0.0 => Hunt::Stuck(t - h),
+            Hunt::Stuck(_) => {
+                m.chain = if m.hp <= 2 { 1 } else { 0 };
+                Hunt::Hover(1.3 - rage * 0.15)
+            }
+        };
+        let from = (m.x, m.y);
+        let cutting = matches!(m.hunt, Hunt::Cut(_));
+        let stuck = matches!(m.hunt, Hunt::Stuck(_));
+        self.maw = Some(m);
+        if cutting && d < 52.0 {
+            self.hurt(34.0, from);
+        } else if !stuck && d < 40.0 {
+            self.hurt(14.0, from);
+        }
+    }
+
+    /// Is something standing on this plate?
+    fn held_down(&self, plate: (u8, u8)) -> bool {
+        let (x, y) = at(plate);
+        let on = |px: f32, py: f32| length(px - x, py - y) < 40.0;
+        on(self.p.x, self.p.y)
+            || self.echoes.iter().any(|e| !e.gone && on(e.x, e.y))
+            || self.husk.is_some_and(|k| on(k.0, k.1))
     }
 
     fn step_first(&mut self) {
@@ -1327,10 +1792,13 @@ impl Game {
         }
 
         let def = &rooms::ALL[self.room];
-        if let Some(plate) = def.plate {
+        let pressed = match (def.law.mirror, def.plate) {
+            (Some(seat), _) => Some((self.twin.as_ref().is_some_and(|t| t.seated), seat)),
+            (_, Some(p)) => Some((self.held_down(p) && def.law.husk.is_none_or(|q| self.held_down(q)), p)),
+            _ => None,
+        };
+        if let Some((pressed, plate)) = pressed {
             let (x, y) = at(plate);
-            let on = |px: f32, py: f32| length(px - x, py - y) < 40.0;
-            let pressed = on(me.0, me.1) || self.echoes.iter().any(|e| !e.gone && on(e.x, e.y));
             if pressed && !self.pressed {
                 self.synth.play(Sfx::Plate, pan(x));
                 self.wave(x, y, 0.4, Voice::Echo);
@@ -1357,12 +1825,12 @@ impl Game {
             let (x, y) = at(exit);
             self.balk -= STEP;
             let here = length(x - me.0, y - me.1) < 38.0;
-            if here && !self.knots.is_empty() {
+            if here && self.laced() {
                 // Laced shut. The knots answer from wherever they are.
                 if self.balk <= 0.0 {
                     self.balk = 1.4;
                     self.synth.play(Sfx::Refuse, pan(x));
-                    for (kx, ky) in self.knots.clone() {
+                    for (kx, ky) in self.knots.iter().chain(&self.irons).copied().collect::<Vec<_>>() {
                         self.wave(kx, ky, 0.35, Voice::Echo);
                     }
                 }
@@ -1427,6 +1895,8 @@ impl Game {
             + self.needles.iter().filter(|n| n.aim > 0.0).count() as f32 * 0.3
             + self.mimics.iter().filter(|m| m.wake > 0.0 || m.warn > 0.0).count() as f32 * 0.5
             + if self.p.out { 0.35 + self.p.dread * 0.05 } else { 0.0 }
+            + if self.law().tide > 0.0 { 0.75 } else { 0.0 }
+            + if self.maw.is_some() { 0.9 } else { 0.0 }
             + if self.first.is_some() { 0.8 } else { 0.0 };
         self.synth.danger = hunted.min(1.0);
         self.synth.light = if self.p.out {
@@ -1441,6 +1911,16 @@ impl Game {
         }
         tugs.extend(self.snips.iter().map(|s| (s.x, s.y, 80.0, if s.alert > 0.0 { 2300.0 } else { 1000.0 })));
         tugs.extend(self.shears.iter().map(|s| (s.x, s.y, 95.0, 2600.0)));
+        tugs.extend(self.stalkers.iter().map(|s| (s.at().0, s.at().1, 110.0, 3000.0)));
+        tugs.extend(self.jaws.iter().map(|j| (j.x, j.y, 90.0, if matches!(j.bite, Bite::Open) { 700.0 } else { -3200.0 })));
+        for b in &self.hands {
+            tugs.extend((1..=4).map(|i| {
+                let d = b.reach * i as f32 / 4.0;
+                (b.x + cosf(b.angle) * d, b.y + sinf(b.angle) * d, 70.0, 1700.0)
+            }));
+        }
+        tugs.extend(self.twin.iter().map(|t| (t.x, t.y, 90.0, 1300.0)));
+        tugs.extend(self.maw.iter().map(|m| (m.x, m.y, 190.0, 4200.0)));
         tugs.extend(self.echoes.iter().filter(|e| !e.gone).map(|e| (e.x, e.y, 90.0, 1300.0)));
         tugs.extend(self.mimics.iter().map(|m| (m.x, m.y, 90.0, 1300.0)));
         tugs.extend(self.moths.iter().map(|m| (m.x, m.y, 70.0, -900.0)));
@@ -1452,8 +1932,9 @@ impl Game {
             }
         }
         let waves: Vec<_> = self.waves.iter().map(|w| (w.x, w.y, w.radius(), w.strength() * 7_500.0)).collect();
+        let wind = self.wind();
         self.grid.step(h, |x, y| {
-            let mut f = (0.0, 0.0);
+            let mut f = (wind.0 * 6.0, wind.1 * 6.0);
             for &(tx, ty, reach, force) in &tugs {
                 let (dx, dy) = (x - tx, y - ty);
                 let d2 = dx * dx + dy * dy;

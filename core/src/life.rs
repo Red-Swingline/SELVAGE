@@ -8,9 +8,7 @@ pub const RATE: u32 = 30;
 const MAX_SAMPLES: usize = RATE as usize * 60 * 10;
 const MAX_ROOMS: usize = 32;
 pub const MAX_RECENT: usize = 3;
-const MAGIC: &[u8; 4] = b"SLV2";
-/// Ten rooms, one path. Its lives still count.
-const OLD: &[u8; 4] = b"SLV1";
+const MAGIC: &[u8; 4] = b"SLV3";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sample {
@@ -131,13 +129,14 @@ impl Save {
         }
         let mut r = Reader(body);
         let magic = r.take::<4>()?;
-        let old = &magic == OLD;
+        let oldest = &magic == b"SLV1";
+        let old = oldest || &magic == b"SLV2";
         if !old && &magic != MAGIC {
             return None;
         }
         let lives = u32::from_le_bytes(r.take()?);
         let wins = u32::from_le_bytes(r.take()?);
-        let [seen] = if old { [0] } else { r.take()? };
+        let [seen] = if oldest { [0] } else { r.take()? };
         let [has_first, recent] = r.take()?;
         if recent as usize > MAX_RECENT {
             return None;
@@ -145,8 +144,8 @@ impl Save {
         let first = if has_first != 0 { Some(r.life()?) } else { None };
         let mut recent = (0..recent).map(|_| r.life()).collect::<Option<Vec<_>>>()?;
         if old {
-            // The tenth room was the last then; it is somewhere else now.
-            recent.iter_mut().for_each(|l| l.rooms.truncate(9));
+            // They walked rooms that are somewhere else now.
+            recent.clear();
         }
         Some(Save { lives, wins, seen, first, recent })
     }
