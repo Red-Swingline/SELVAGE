@@ -22,6 +22,15 @@ tutorial. For PC and Nintendo Switch homebrew.
 **[Download](https://github.com/Red-Swingline/SELVAGE/releases/latest)** for
 Nintendo Switch homebrew (`selvage.nro`) or Linux (`SELVAGE-x86_64.AppImage`).
 
+## How this happened
+
+I write Rust and use Claude every day in my day job, on some rather complex
+products. Over Christmas weekend 2026 I was messing around with my original
+Switch and wanted to see what Claude and I could come up with. It turned out to
+be a rather fun game.
+
+## Playing
+
 You are a loose stitch in a cloth that is coming apart. It is dark. You get one
 life at a time.
 
