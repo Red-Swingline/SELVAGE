@@ -1053,7 +1053,7 @@ fn a_fall_costs_a_quarter_and_the_fourth_ends_the_life() {
 }
 
 #[test]
-fn the_dead_never_hurt_you_or_wake_anything() {
+fn the_dead_wake_nothing_and_only_a_cutters_hold_a_grudge() {
     for cut in [false, true] {
         let mut g = Game::new(None);
         g.cut = cut;
@@ -1071,6 +1071,7 @@ fn the_dead_never_hurt_you_or_wake_anything() {
             g.update(FRAME, &Input { move_x: if i % 20 < 10 { 0.3 } else { -0.3 }, sneak: 1, ..Default::default() });
             assert!(g.snips.iter().all(|s| s.alert <= 0.0));
         }
-        assert_eq!(g.p.light, light);
+        assert_eq!(g.p.light < light, cut);
+        assert_eq!(g.scene, Scene::Play);
     }
 }

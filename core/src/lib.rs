@@ -1206,7 +1206,7 @@ impl Game {
         }
     }
 
-    /// The dead can help you. They cannot hurt you, and nothing hears them.
+    /// The dead can help you, and nothing hears them.
     fn step_echoes(&mut self) {
         let frac = (self.ticks % 4) as f32 / 4.0;
         let tick = (self.ticks / 4) as usize;
@@ -1236,6 +1236,13 @@ impl Game {
             e.x = a.x as f32 + (b.x - a.x) as f32 * frac;
             e.y = a.y as f32 + (b.y - a.y) as f32 * frac;
             let (x, y) = (e.x, e.y);
+            // A cutter's dead hold a grudge.
+            if self.cut && self.room_time > 1.6 && length(x - self.p.x, y - self.p.y) < 27.0 {
+                self.hurt(16.0, (x, y));
+                if self.scene != Scene::Play {
+                    return;
+                }
+            }
             let e = &mut self.echoes[i];
             if e.at != tick || tick == 0 && self.ticks == 0 {
                 e.at = tick;
