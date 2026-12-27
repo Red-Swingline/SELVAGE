@@ -1051,3 +1051,26 @@ fn a_fall_costs_a_quarter_and_the_fourth_ends_the_life() {
     // Those who only fell wait in the room where they did.
     assert_eq!(g.echoes.len(), 1);
 }
+
+#[test]
+fn the_dead_never_hurt_you_or_wake_anything() {
+    for cut in [false, true] {
+        let mut g = Game::new(None);
+        g.cut = cut;
+        // Three who stood where you stand, shouting and rushing about.
+        let (x, y) = at(ALL[1].spawn);
+        let path = (0..400).map(|i| Sample { x: x as i16, y: y as i16, flags: [DASHED, PULSED, 0][i % 3] }).collect::<Vec<_>>();
+        for _ in 0..3 {
+            g.save.recent.push(Life { rooms: vec![Vec::new(), path.clone()] });
+        }
+        g.start(1);
+        assert_eq!(g.echoes.len(), 1);
+        let light = g.p.light;
+        for i in 0..60 * 4 {
+            // Shifting about, so that the torch stays lit and the feet stay quiet.
+            g.update(FRAME, &Input { move_x: if i % 20 < 10 { 0.3 } else { -0.3 }, sneak: 1, ..Default::default() });
+            assert!(g.snips.iter().all(|s| s.alert <= 0.0));
+        }
+        assert_eq!(g.p.light, light);
+    }
+}

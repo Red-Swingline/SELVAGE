@@ -392,7 +392,8 @@ impl Game {
 
         self.draw_foes(f);
 
-        let ghost = if self.cut { ECHO.mix(ALARM, 0.7) } else { ECHO };
+        // Blue means harmless, whichever way you came.
+        let ghost = ECHO;
         for e in self.echoes.iter().filter(|e| !e.gone) {
             let v = self.faint(0.22) + 0.4 * self.seen(e.x, e.y) + if e.dash > 0.0 { 0.3 } else { 0.0 };
             f.blend(true);

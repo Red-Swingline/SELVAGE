@@ -516,9 +516,11 @@ impl Game {
             let (x, y) = at((31, 11));
             self.maw = Some(Maw { x, y, dir: (-1.0, 0.0), from: (x, y), hp: MAW_HP, hunt: Hunt::Hover(2.0), chain: 0, flash: 0.0 });
         }
-        for (life, l) in self.save.recent.iter().enumerate() {
+        // Only the last to come this way. A crowd is no company.
+        for (life, l) in self.save.recent.iter().enumerate().rev() {
             if let Some(s) = l.rooms.get(room).and_then(|r| r.first()) {
                 self.echoes.push(Echo { life, x: s.x as f32, y: s.y as f32, at: 0, dash: 0.0, gone: false });
+                break;
             }
         }
         if def.exit.is_none() {
@@ -1204,6 +1206,7 @@ impl Game {
         }
     }
 
+    /// The dead can help you. They cannot hurt you, and nothing hears them.
     fn step_echoes(&mut self) {
         let frac = (self.ticks % 4) as f32 / 4.0;
         let tick = (self.ticks / 4) as usize;
@@ -1225,7 +1228,6 @@ impl Game {
                     // What you lost is still lying where you lost it.
                     self.motes.push(Mote { x, y, light: 22.0 });
                     self.wave(x, y, 0.8, Voice::Echo);
-                    self.noise(x, y, 420.0);
                     self.synth.play(Sfx::Bell, pan(x));
                 }
                 self.burst(x, y, 24, 260.0, draw::ECHO);
@@ -1234,23 +1236,14 @@ impl Game {
             e.x = a.x as f32 + (b.x - a.x) as f32 * frac;
             e.y = a.y as f32 + (b.y - a.y) as f32 * frac;
             let (x, y) = (e.x, e.y);
-            // A cutter's dead hold a grudge.
-            if self.cut && self.room_time > 1.6 && length(x - self.p.x, y - self.p.y) < 27.0 {
-                self.hurt(16.0, (x, y));
-                if self.scene != Scene::Play {
-                    return;
-                }
-            }
             let e = &mut self.echoes[i];
             if e.at != tick || tick == 0 && self.ticks == 0 {
                 e.at = tick;
                 if a.flags & DASHED != 0 {
                     e.dash = DASH_TIME + 0.05;
-                    self.noise(x, y, 300.0);
                 }
                 if a.flags & PULSED != 0 {
                     self.wave(x, y, 1.0, Voice::Echo);
-                    self.noise(x, y, 760.0);
                     self.synth.play(Sfx::Pulse, pan(x));
                 }
             }

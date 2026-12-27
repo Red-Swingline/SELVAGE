@@ -53,9 +53,8 @@ Saves: `~/.local/share/selvage/save.bin` on PC, `/switch/selvage/save.bin` on Sw
 
 ## Design (spoilers)
 
-- **Two paths**, picked on the title screen. MEND: echoes are company. CUT: less
-  light, kills feed you, your pulse is a blade up close, and your dead resent
-  you. Each has its own wall text and two endings (four in all).
+- **Two paths**, picked on the title screen. CUT: you start with less
+  light, kills feed you, and your pulse is a blade up close. Each has its own wall text and two endings (four in all).
 - **Light** is health, sight and ammunition; the thread at the bottom shows it.
 - **Stand still** and the torch dies. Relight it with steady pulses (about five;
   mashing fails). Meanwhile the eyes come closer, and arrive after 14 seconds.
@@ -71,8 +70,9 @@ Saves: `~/.local/share/selvage/save.bin` on PC, `/switch/selvage/save.bin` on Sw
 - **The shears** wait halfway. Pulse at the pin while they are stuck.
 - **Snips** and **needles** hunt noise. **Moths** hunt light and lose you in the
   dark. **Mimics** pose as echoes, but their eyes are open.
-- **Echoes**: your last three lives replay beside you, hold plates, and drop
-  light where they died.
+- **Echoes**: the last of you to come this way replays beside you, holds plates,
+  cuts what it dashes through, and drops light where it died. It cannot hurt you,
+  and nothing hears it.
 - **The First** is your first life, kept forever, and fights in its rhythm. It
   only bleeds when spent. Ending with CUT makes the winner the next First.
 - **A fall** resets the room and costs a quarter of your thread for good: the most
