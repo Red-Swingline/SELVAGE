@@ -21,6 +21,7 @@ tutorial. For PC and Nintendo Switch homebrew.
 
 **[Download](https://github.com/Red-Swingline/SELVAGE/releases/latest)** for
 Nintendo Switch homebrew (`selvage.nro`) or Linux (`SELVAGE-x86_64.AppImage`).
+What changed: [changelog](CHANGELOG.md).
 
 ## How this happened
 
@@ -122,7 +123,7 @@ then half speed, with the buttons shown.
 ## Releases
 
 Set the version in the three `Cargo.toml` files and `switch/Makefile`, write
-`docs/release-VERSION.md`, then push a tag `vVERSION`. GitHub builds the rest.
+`docs/release-VERSION.md` and an entry in `CHANGELOG.md`, then push a tag `vVERSION`. GitHub builds the rest.
 
 ## License
 
