@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (not yet released)
+## 0.5.0 (2026-12-27)
 
 ### Falling and getting up
 - One life is now four falls. Each costs a quarter of your thread, and you get up in the same room.
