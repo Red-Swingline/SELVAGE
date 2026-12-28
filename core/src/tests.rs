@@ -328,10 +328,35 @@ fn solve(g: &mut Game) -> Result<(), String> {
         }
         done(!g.irons.contains(&i), "iron holds")?;
     }
-    for &k in def.knots {
-        done(walk_to(g, u(k), true), "knot out of reach")?;
-        shout(g);
-        done(!g.knots.contains(&at(k)), "knot holds")?;
+    if def.law.linked {
+        // Which set of pulses undoes it? There is only ever one.
+        let n = g.tied.len();
+        let set = (0..1u32 << n).find(|s| {
+            (0..n).all(|k| {
+                let turns = (0..n).filter(|&i| s >> i & 1 == 1 && i.abs_diff(k) < 2).count();
+                (turns % 2 == 1) == g.knots.contains(&g.tied[k])
+            })
+        });
+        let set = set.ok_or(format!("room {room}: cannot be undone"))?;
+        assert!(set.count_ones() >= 3, "too easy");
+        for i in (0..n).filter(|i| set >> i & 1 == 1) {
+            done(walk_to(g, u(def.knots[i]), true), "knot out of reach")?;
+            shout(g);
+        }
+    }
+    while let Some(&k) = g.knots.first() {
+        let left = g.knots.len();
+        done(walk_to(g, here(k.0, k.1), true), "knot out of reach")?;
+        idle(g, 40);
+        for _ in 0..60 * 20 {
+            if !def.law.clock || g.struck_by_clock(k) {
+                break;
+            }
+            idle(g, 1);
+        }
+        g.update(FRAME, &Input { pulse: 1, ..Default::default() });
+        g.update(FRAME, &Input::default());
+        done(g.knots.len() < left, "knot holds")?;
     }
     if let Some(seat) = def.law.mirror {
         let t = g.twin.as_ref().unwrap();
@@ -847,7 +872,7 @@ fn sound_is_clean_and_never_runs_away() {
     let mut buf = vec![0i16; 9600];
     s.danger = 1.0;
     for round in 0..60 {
-        for x in [Step, Dash, Pulse, Kill, Hurt, Death, Mote, Alert, Aim, Fire, Plate, Seam, Clash, Refuse, Bell, Strike, Catch, Breath, Heart, Hum(0), Hum(3)] {
+        for x in [Step, Dash, Pulse, Kill, Hurt, Death, Mote, Alert, Aim, Fire, Plate, Seam, Clash, Refuse, Bell, Strike, Catch, Breath, Heart, Hum(0), Hum(3), Chime(3)] {
             if round < 20 {
                 s.play(x, 0.5);
             }
@@ -1114,6 +1139,7 @@ fn every_other_weave_can_be_solved() {
         // The room still asks the same of you, so its words still hold.
         assert_eq!((def.spool.is_some(), def.plate.is_some(), def.law.husk.is_some()), (was.spool.is_some(), was.plate.is_some(), was.law.husk.is_some()));
         assert_eq!((def.law.tide, def.law.drift, def.law.blind, def.law.order), (was.law.tide, was.law.drift, was.law.blind, was.law.order));
+        assert_eq!((def.law.song, def.law.linked, def.law.clock), (was.law.song, was.law.linked, was.law.clock));
         let mut g = Game::new(None);
         g.start(id);
         assert_eq!((g.room, g.place), (room, id));
@@ -1455,4 +1481,111 @@ fn real_save() {
     let s = Save::from_bytes(&b).expect("loads");
     println!("lives {}, wins {}, endings {:04b}, past selves {}, run {}", s.lives, s.wins, s.seen, s.recent.len(), s.run.is_some());
     assert_eq!(Save::from_bytes(&s.to_bytes()), Some(s));
+}
+
+#[test]
+fn the_clock_unties_what_its_hands_are_over() {
+    let mut g = Game::new(None);
+    g.start(15);
+    g.immortal = true;
+    for &k in ALL[15].knots {
+        assert!(g.hands.iter().any(|h| length(h.x - at(k).0, h.y - at(k).1) < h.reach), "{k:?} is never swept");
+    }
+    let k = g.knots[0];
+    (g.p.x, g.p.y) = k;
+    for (off, left) in [(1.5, 4), (0.0, 3)] {
+        for h in &mut g.hands {
+            h.angle = atan2f(k.1 - h.y, k.0 - h.x) + off;
+        }
+        g.p.pulse_wait = 0.0;
+        g.update(FRAME, &Input { pulse: 1, ..Default::default() });
+        g.update(FRAME, &Input::default());
+        assert_eq!(g.knots.len(), left);
+    }
+    // It runs faster for every one that is gone.
+    idle(&mut g, 150);
+    let slow = g.hands[0].speed.abs();
+    g.knots.truncate(1);
+    idle(&mut g, 150);
+    assert!(g.hands[0].speed.abs() > slow * 1.3);
+}
+
+#[test]
+fn the_knots_sing_their_order_and_it_changes() {
+    let mut g = Game::new(None);
+    let mut songs = Vec::new();
+    for _ in 0..8 {
+        g.start(19);
+        g.immortal = true;
+        let order = g.knots.clone();
+        let mut heard = Vec::new();
+        for _ in 0..60 * 5 {
+            idle(&mut g, 1);
+            for w in g.waves.iter().filter(|w| w.age < 0.02 && order.contains(&(w.x, w.y))) {
+                if heard.last() != Some(&(w.x, w.y)) {
+                    heard.push((w.x, w.y));
+                }
+            }
+        }
+        assert_eq!(heard, order, "sung in the order it has to be done");
+        songs.push(order);
+    }
+    assert!(songs.iter().any(|s| *s != songs[0]));
+    // A wrong one ties them all again, in the same order.
+    let order = g.knots.clone();
+    (g.p.x, g.p.y) = order[2];
+    shout(&mut g);
+    assert_eq!(g.knots, order);
+}
+
+#[test]
+fn linked_knots_can_always_be_undone() {
+    for seed in 1..40 {
+        let mut g = Game::new(None);
+        g.rng = seed * 7919;
+        g.start(12);
+        g.immortal = true;
+        assert!(!g.knots.is_empty());
+        if seed < 8 {
+            solve(&mut g).unwrap();
+        }
+    }
+}
+
+#[test]
+fn you_can_lie_down_on_a_mark_and_be_there_when_you_come_back() {
+    for id in [2, 5, 8, 12, 15, 20] {
+        let n = ALL[id].nook.as_ref().unwrap();
+        let mut g = Game::new(None);
+        g.start(id);
+        let rest = |g: &mut Game, frames: usize| {
+            for _ in 0..frames {
+                g.p.safe = 1.0;
+                g.p.still = 0.0;
+                g.update(FRAME, &Input { sneak: 1, ..Default::default() });
+                g.draw();
+            }
+        };
+        // Creeping past does nothing; you have to stay.
+        (g.p.x, g.p.y) = at(n.seats[0]);
+        rest(&mut g, 60);
+        assert_eq!(g.scene, Scene::Play);
+        rest(&mut g, 90);
+        assert!(matches!(g.scene, Scene::Dying(_)), "room {id}");
+        idle(&mut g, 133);
+        assert_eq!((g.scene, g.cap), (Scene::Play, 75.0));
+        // Long after its life ran out, it is still lying there.
+        g.immortal = true;
+        idle(&mut g, 60 * 12);
+        assert!(g.sat[0] && !g.unlaced, "room {id}");
+        (g.p.x, g.p.y) = at(n.seats[1]);
+        idle(&mut g, 40);
+        assert!(g.unlaced, "room {id}");
+    }
+    // Never with the last of you.
+    let mut g = Game::new(None);
+    g.start(2);
+    g.cap = QUARTER;
+    (g.p.x, g.p.y) = at(ALL[2].nook.as_ref().unwrap().seats[0]);
+    assert!(!g.can_lie());
 }

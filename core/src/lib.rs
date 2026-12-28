@@ -59,6 +59,8 @@ const QUIET: f32 = 0.3;
 const LOUD: f32 = 0.65;
 /// The first room she can reach.
 const REACHES: usize = 11;
+/// How long to lie on a mark before you stay there.
+const LIE: f32 = 2.2;
 /// How long a scrap can be read.
 const READ: f32 = 9.0;
 const FULL: f32 = 100.0;
@@ -246,6 +248,12 @@ pub struct Game {
     mimics: Vec<Mimic>,
     moths: Vec<Moth>,
     knots: Vec<(f32, f32)>,
+    /// The same, all of them, in the order this life has to take them.
+    tied: Vec<(f32, f32)>,
+    /// Seconds into the knots' song.
+    song: f32,
+    /// How long you have been lying on a mark.
+    lying: f32,
     irons: Vec<(f32, f32)>,
     stalkers: Vec<Stalker>,
     jaws: Vec<Jaw>,
@@ -393,6 +401,9 @@ impl Game {
             mimics: Vec::new(),
             moths: Vec::new(),
             knots: Vec::new(),
+            tied: Vec::new(),
+            song: 0.0,
+            lying: 0.0,
             irons: Vec::new(),
             stalkers: Vec::new(),
             jaws: Vec::new(),
@@ -455,6 +466,8 @@ impl Game {
         self.mimics.clear();
         self.moths.clear();
         self.knots.clear();
+        self.song = -1.5;
+        self.lying = 0.0;
         self.irons.clear();
         self.stalkers.clear();
         self.jaws.clear();
@@ -555,7 +568,7 @@ impl Game {
     fn listen(&mut self) {
         let def = rooms::lay(self.place);
         // What the room itself made you shout is not held against you.
-        let asked = def.knots.len() + def.irons.len() + def.law.husk.is_some() as usize + if def.law.maw { MAW_HP as usize } else { 0 };
+        let asked = def.knots.len() + def.irons.len() + def.law.husk.is_some() as usize + 2 * def.law.clock as usize + if def.law.maw { MAW_HP as usize } else { 0 };
         // Noise a second, so that being slow is not the same as being loud:
         // plain running is hardly heard, a needless shout every five is.
         let rate = (self.din - asked as f32).max(0.0) / self.room_time.max(4.0);
@@ -634,7 +647,23 @@ impl Game {
             let (x, y) = at(m);
             self.moths.push(Moth { x, y, home: (x, y), dead: false });
         }
-        self.knots.extend(def.knots.iter().map(|&k| at(k)));
+        self.tied = def.knots.iter().map(|&k| at(k)).collect();
+        if def.law.song {
+            // A different song every time.
+            for i in (1..self.tied.len()).rev() {
+                let j = (self.random() * (i + 1) as f32) as usize;
+                self.tied.swap(i, j.min(i));
+            }
+        }
+        self.knots = self.tied.clone();
+        if def.law.linked {
+            // Tangled by at least three pulses, so it takes as many to undo.
+            let spared = (self.random() * 4.99) as usize;
+            self.knots.clear();
+            for i in (0..self.tied.len()).filter(|&i| i != spared) {
+                self.turn_over(i);
+            }
+        }
         self.irons.extend(def.irons.iter().map(|&k| at(k)));
         for &(a, b) in def.stalkers {
             self.stalkers.push(Stalker { a: at(a), b: at(b), k: 0.0, goal: 1.0, v: 0.0, alert: 0.0 });
@@ -1121,6 +1150,27 @@ impl Game {
         }
     }
 
+    /// Tie what is loose and loosen what is tied: this knot, and those next to it.
+    fn turn_over(&mut self, i: usize) {
+        for k in self.tied[i.saturating_sub(1)..(i + 2).min(self.tied.len())].iter() {
+            match self.knots.iter().position(|q| q == k) {
+                Some(at) => {
+                    self.knots.remove(at);
+                }
+                None => self.knots.push(*k),
+            }
+        }
+    }
+
+    /// Is one of the clock's hands over this spot?
+    fn struck_by_clock(&self, k: (f32, f32)) -> bool {
+        self.hands.iter().any(|b| {
+            let ((dx, dy), d) = toward((b.x, b.y), k);
+            // The angle between the two, by how far they agree.
+            d < b.reach && dx * cosf(b.angle) + dy * sinf(b.angle) > 0.92
+        })
+    }
+
     /// What a pulse does up close: stuns, shatters and unties.
     fn snap(&mut self, x: f32, y: f32) {
         let near = |ax: f32, ay: f32, r: f32| length(ax - x, ay - y) < r;
@@ -1184,7 +1234,8 @@ impl Game {
         }
         if self.law().order && self.knots.iter().skip(1).any(|k| near(k.0, k.1, 135.0)) && !near(self.knots[0].0, self.knots[0].1, 135.0) {
             // Out of turn. Every knot pulls tight again.
-            self.knots = rooms::lay(self.place).knots.iter().map(|&k| at(k)).collect();
+            self.knots = self.tied.clone();
+            self.song = -1.0;
             self.synth.play(Sfx::Refuse, 0.0);
             self.shake = self.shake.max(9.0);
             for (kx, ky) in self.knots.clone() {
@@ -1192,8 +1243,37 @@ impl Game {
             }
             return;
         }
-        let loose: Vec<_> = self.knots.iter().copied().filter(|k| near(k.0, k.1, 135.0)).collect();
-        self.knots.retain(|k| !near(k.0, k.1, 135.0));
+        if self.law().linked {
+            let nearest = (0..self.tied.len()).filter(|&i| near(self.tied[i].0, self.tied[i].1, 135.0));
+            let nearest = nearest.min_by(|&a, &b| {
+                let d = |i: usize| length(self.tied[i].0 - x, self.tied[i].1 - y);
+                d(a).total_cmp(&d(b))
+            });
+            if let Some(i) = nearest {
+                self.turn_over(i);
+                for (j, (kx, ky)) in self.tied.clone().into_iter().enumerate().filter(|(j, _)| j.abs_diff(i) < 2) {
+                    let tied = self.knots.contains(&(kx, ky));
+                    self.burst(kx, ky, 20, 300.0, if tied { draw::CORAL } else { draw::GOLD });
+                    self.wave(kx, ky, 0.4, Voice::Echo);
+                    self.synth.play(if tied { Sfx::Refuse } else { Sfx::Plate }, pan(kx) + j as f32 * 0.01);
+                }
+                if !self.laced() {
+                    self.synth.play(Sfx::Seam, 0.0);
+                    self.shake = self.shake.max(9.0);
+                }
+            }
+            return;
+        }
+        let clock = self.law().clock;
+        let loose: Vec<_> = self.knots.iter().copied().filter(|&k| near(k.0, k.1, 135.0) && (!clock || self.struck_by_clock(k))).collect();
+        if clock && loose.is_empty() && self.knots.iter().any(|k| near(k.0, k.1, 135.0)) {
+            // Not yet. The clock answers from its pin.
+            self.synth.play(Sfx::Refuse, pan(x));
+            for (hx, hy) in self.hands.iter().map(|b| (b.x, b.y)).collect::<Vec<_>>() {
+                self.wave(hx, hy, 0.4, Voice::Echo);
+            }
+        }
+        self.knots.retain(|k| !loose.contains(k));
         for (kx, ky) in &loose {
             self.burst(*kx, *ky, 34, 420.0, draw::GOLD);
             self.synth.play(Sfx::Plate, pan(*kx));
@@ -1291,8 +1371,9 @@ impl Game {
             self.step_room();
         }
         if self.scene == Scene::Play {
-            self.step_nook();
+            self.step_song();
             self.step_her();
+            self.step_nook();
         }
         self.step_effects();
     }
@@ -1474,6 +1555,11 @@ impl Game {
             let e = &mut self.echoes[i];
             e.dash -= STEP;
             let (Some(a), Some(b)) = (here, next) else {
+                // Whoever lay down on a mark keeps it until the laces give.
+                let nook = rooms::lay(self.place).nook.as_ref().filter(|_| !self.unlaced);
+                if died_here && nook.is_some_and(|n| n.seats.iter().any(|&s| length(at(s).0 - e.x, at(s).1 - e.y) < 40.0)) {
+                    continue;
+                }
                 e.gone = true;
                 let (x, y) = (e.x, e.y);
                 if died_here {
@@ -1835,6 +1921,8 @@ impl Game {
             }
         }
         let mut bit = Vec::new();
+        // The less there is left to hold it, the faster the clock runs.
+        let haste = if self.law().clock { 1.15 + 0.4 * (self.tied.len() - self.knots.len()) as f32 } else { 1.0 };
         for j in &mut self.jaws {
             let inside = length(j.x - me.0, j.y - me.1) < JAW;
             j.taste = if inside { j.taste + h } else { 0.0 };
@@ -1864,7 +1952,7 @@ impl Game {
         }
         for b in &mut self.hands {
             b.rest -= h;
-            b.speed += (b.want - b.speed) * ease(3.5);
+            b.speed += (b.want * haste - b.speed) * ease(3.5);
             b.angle += b.speed * h;
             let (c, s) = (cosf(b.angle), sinf(b.angle));
             let (dx, dy) = (me.0 - b.x, me.1 - b.y);
@@ -2239,6 +2327,40 @@ impl Game {
         }
     }
 
+    /// The knots sing in the order they want to be undone, then wait.
+    fn step_song(&mut self) {
+        if !self.law().song || self.knots.is_empty() {
+            return;
+        }
+        const NOTE: f32 = 0.6;
+        let before = self.song;
+        self.song += STEP;
+        for (i, (x, y)) in self.knots.clone().into_iter().enumerate() {
+            let due = i as f32 * NOTE;
+            if before < due && self.song >= due {
+                self.synth.play(Sfx::Chime((self.tied.len() - self.knots.len() + i) as u8), pan(x));
+                self.wave(x, y, 0.5, Voice::Echo);
+            }
+        }
+        if self.song > self.knots.len() as f32 * NOTE + 3.4 {
+            self.song = -0.01;
+        }
+    }
+
+    /// Which knot is singing now, and how brightly.
+    fn singing(&self, i: usize) -> f32 {
+        let since = self.song - i as f32 * 0.6;
+        if self.law().song && since >= 0.0 { (1.0 - since / 0.55).max(0.0) } else { 0.0 }
+    }
+
+    /// Can you lie down here? Only with something left to lose, and only while
+    /// the other mark is still waiting.
+    fn can_lie(&self) -> bool {
+        let Some(nook) = &rooms::lay(self.place).nook else { return false };
+        let on = |s: (u8, u8)| length(at(s).0 - self.p.x, at(s).1 - self.p.y) < 40.0;
+        !self.unlaced && nook.seats.iter().any(|&s| on(s)) && self.sat != [true; 2] && (self.spare > 0 || self.cap > QUARTER)
+    }
+
     /// The corner that takes two of you, and what is kept in it.
     fn step_nook(&mut self) {
         let Some(nook) = &rooms::lay(self.place).nook else { return };
@@ -2265,6 +2387,13 @@ impl Game {
                 self.synth.play(Sfx::Bell, pan(x));
                 self.thud = (0.6, 0.2);
             }
+        }
+        let i = &self.last;
+        let lies = i.sneak != 0 && length(i.move_x, i.move_y) < 0.16 && self.can_lie();
+        self.lying = if lies { self.lying + STEP } else { 0.0 };
+        if self.lying > LIE {
+            self.p.light = 0.0;
+            return self.die(me);
         }
         if on(nook.heart(), me) {
             if self.reading.is_none_or(|r| r.0 != nook.scrap || r.1 > READ - 1.0) {

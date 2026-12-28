@@ -207,6 +207,23 @@ fn shots(canvas: &mut WindowCanvas, dir: &str) -> Result<(), String> {
     snap(&mut game, "scrap0")?;
     run(&mut game, 240, Input::default());
     snap(&mut game, "scrap1")?;
+    // The clock, the song and the links, as they are first met.
+    for (room, name, frames) in [(12, "linked", 60), (15, "clock", 100), (19, "song", 170)] {
+        let mut game = Game::new(None);
+        game.start(room);
+        run(&mut game, frames, Input { move_x: 0.12, ..Default::default() });
+        snap(&mut game, name)?;
+    }
+    let mut game = Game::new(None);
+    game.start(5);
+    run(&mut game, 1, Input { move_x: 1.0, ..Default::default() });
+    run(&mut game, 8, Input { move_x: 1.0, ..Default::default() });
+    run(&mut game, 44, Input { move_y: 1.0, ..Default::default() });
+    run(&mut game, 60, Input { sneak: 1, device: game_core::SWITCH, ..Default::default() });
+    snap(&mut game, "lie")?;
+    let mut game = Game::new(None);
+    game.save.scraps = 0b01_1111;
+    game.start(12);
     // Held, let go, and waiting on the title.
     let tap = |game: &mut Game, i: Input| {
         run(game, 1, i);
@@ -268,7 +285,7 @@ fn shots(canvas: &mut WindowCanvas, dir: &str) -> Result<(), String> {
     let mut synth = game_core::audio::Synth::new();
     let mut pcm = vec![0i16; SAMPLE_RATE as usize * 2 * 4];
     synth.render(&mut pcm);
-    for s in [Step, Dash, Pulse, Kill, Hurt, Mote, Alert, Aim, Fire, Plate, Seam, Clash, Bell, Strike, Catch, Breath, Heart, Hum(0), Hum(1), Hum(2), Hum(3), Death] {
+    for s in [Step, Dash, Pulse, Kill, Hurt, Mote, Alert, Aim, Fire, Plate, Seam, Clash, Bell, Strike, Catch, Breath, Heart, Hum(0), Hum(1), Hum(2), Hum(3), Chime(0), Chime(3), Death] {
         synth.play(s, 0.0);
         let mut part = vec![0i16; SAMPLE_RATE as usize * 2 / 3];
         synth.render(&mut part);

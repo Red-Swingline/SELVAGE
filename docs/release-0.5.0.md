@@ -1,7 +1,8 @@
 Kinder in one way, stranger in every other.
 
 - **Earn lives back.** Six spools of thread are hidden along the way, one of them carried by the great shears. Each mends a quarter of your thread, or is carried to take your next fall.
-- **Corners that need two of you.** Six rooms have a corner laced shut, and something in it worth knowing. One of you is not enough.
+- **Corners that need two of you.** Six rooms have a corner laced shut, and something in it worth knowing. One of you is not enough: lie down on a mark, and come back.
+- **Harder locks.** A clock whose hands are the key, knots that sing the order they want, and knots that pull on each other.
 - **She can hear you.** How loud you are now matters for the whole life.
 - **The cloth changes when you die.** Eight rooms can be woven another way.
 - **Leave and come back.** Your life waits on the title screen.

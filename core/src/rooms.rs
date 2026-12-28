@@ -24,13 +24,19 @@ pub struct Law {
     pub drift: f32,
     /// Knots only come undone in order. Count their beads.
     pub order: bool,
+    /// The order is not written anywhere. The knots sing it.
+    pub song: bool,
+    /// Each knot is tied to the next: a pulse turns it and its neighbours over.
+    pub linked: bool,
+    /// Knots only give while a hand of the clock is over them.
+    pub clock: bool,
     /// A pulse leaves a husk standing. This is the second plate.
     pub husk: Option<P>,
     /// The great shears live here.
     pub maw: bool,
 }
 
-pub const PLAIN: Law = Law { unravel: false, tide: 0.0, mirror: None, blind: false, drift: 0.0, order: false, husk: None, maw: false };
+pub const PLAIN: Law = Law { unravel: false, tide: 0.0, mirror: None, blind: false, drift: 0.0, order: false, song: false, linked: false, clock: false, husk: None, maw: false };
 
 /// A corner laced shut. It opens for two of you: one here, one from before.
 pub struct Nook {
@@ -304,8 +310,9 @@ pub static ALL: [Room; 24] = [
     Room {
         nook: Some(Nook { left: true, top: false, seats: [(8, 4), (30, 18)], scrap: 3 }),
         walls: &[(13, 6, 2, 10), (25, 6, 2, 10)],
+        law: Law { linked: true, ..PLAIN },
         mimics: &[(19, 4), (19, 18), (32, 9)],
-        knots: &[(19, 10)],
+        knots: &[(9, 13), (19, 9), (29, 5), (33, 14)],
         motes: &[(9, 18), (33, 3)],
         words: ["NOT ALL OF THEM ARE YOU", "THE DEAD KEEP THEIR EYES SHUT", "SOME OF THEM WANT IT BACK", "THE DEAD KEEP THEIR EYES SHUT"],
         words_at: (19, 14),
@@ -341,8 +348,9 @@ pub static ALL: [Room; 24] = [
     Room {
         nook: Some(Nook { left: true, top: true, seats: [(6, 16), (34, 17)], scrap: 4 }),
         walls: &[(19, 9, 2, 4)],
+        law: Law { clock: true, ..PLAIN },
         hands: &[((12, 11), 7.0, 1.0), ((27, 11), 6.0, -1.25)],
-        knots: &[(12, 5), (27, 16), (20, 3)],
+        knots: &[(12, 5), (27, 16), (16, 15), (30, 7)],
         snips: &[(20, 18)],
         motes: &[(5, 19), (34, 3)],
         words_at: (20, 7),
@@ -389,10 +397,10 @@ pub static ALL: [Room; 24] = [
     },
     // The hours, in the dark.
     Room {
-        law: Law { blind: true, order: true, ..PLAIN },
+        law: Law { blind: true, order: true, song: true, ..PLAIN },
         walls: &[(8, 6, 2, 10), (31, 6, 2, 10)],
         hands: &[((20, 11), 7.0, 1.0)],
-        knots: &[(28, 18), (12, 4), (28, 4), (12, 18)],
+        knots: &[(25, 15), (15, 7), (25, 7), (15, 15)],
         motes: &[(20, 3), (20, 19)],
         words_at: (15, 11),
         words: ["I STOOD IN THE DARK AND WAITED", "IT WAS KINDER THAN THE LIGHT", "THE DARK KNOWS WHAT YOU DID", "IT IS NOT ANGRY. IT IS HUNGRY"],
@@ -517,10 +525,10 @@ pub static OTHERS: [(usize, Room); 8] = [
         ..EMPTY
     }),
     (19, Room {
-        law: Law { blind: true, order: true, ..PLAIN },
+        law: Law { blind: true, order: true, song: true, ..PLAIN },
         walls: &[(19, 1, 2, 5), (19, 16, 2, 5)],
         hands: &[((13, 11), 5.5, 1.0), ((27, 11), 5.5, -1.0)],
-        knots: &[(13, 4), (27, 18), (27, 4), (13, 18)],
+        knots: &[(13, 7), (27, 15), (27, 7), (13, 15)],
         motes: &[(20, 11), (35, 4)],
         words_at: (20, 14),
         ..EMPTY

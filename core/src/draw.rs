@@ -244,7 +244,7 @@ impl Game {
                 stretch: p.stretch + sinf(self.time * 2.6) * 0.022,
                 tilt: p.tilt,
                 look: p.look,
-                open: if p.blink < 0.0 { 0.12 } else { 1.0 },
+                open: if p.blink < 0.0 || self.lying > 0.8 { 0.12 } else { 1.0 },
                 half: HALF,
                 edge: WHITE.mix(INK, 0.7 * (1.0 - lit)),
                 fill: body,
@@ -390,11 +390,49 @@ impl Game {
             }
         }
 
+        if def.law.linked {
+            for (i, &(x, y)) in self.tied.iter().enumerate() {
+                let tied = |k: &(f32, f32)| self.knots.contains(k);
+                if let Some(&(nx, ny)) = self.tied.get(i + 1) {
+                    // Slack threads, so you can see who pulls on whom.
+                    let mut last = (x, y);
+                    for s in 1..=16 {
+                        let k = s as f32 / 16.0;
+                        let q = (x + (nx - x) * k, y + (ny - y) * k + 34.0 * k * (1.0 - k) * 4.0 * (0.6 + 0.4 * sinf(t * 0.9 + i as f32)));
+                        let v = self.seen(q.0, q.1).max(self.faint(0.2));
+                        f.line(last, q, 1.3, 1.3, GOLD.alpha(v * 0.6), GOLD.alpha(v * 0.6));
+                        last = q;
+                    }
+                }
+                if !tied(&(x, y)) {
+                    // Undone, but still there to be turned over.
+                    let v = self.seen(x, y).max(self.faint(0.25));
+                    f.ring(x, y, 13.0, 3.0, WHITE.alpha(v * 0.6));
+                }
+            }
+        }
         let total = def.knots.len();
         for (nth, &(x, y)) in self.knots.iter().enumerate() {
             let v = self.seen(x, y).max(self.faint(0.14 + 0.08 * sinf(t * 2.0 + x)));
+            let sung = self.singing(nth);
+            let v = v.max(sung);
             let near = length(x - p.x, y - p.y) < 135.0;
-            let c = if near { WHITE } else { GOLD };
+            let ripe = def.law.clock && self.struck_by_clock((x, y));
+            if def.law.clock {
+                // A small dial: it closes as the blade comes over.
+                let c = if ripe { WHITE } else { BLADE.mix(INK, 0.2) };
+                f.blend(false);
+                for i in 0..12 {
+                    let a = i as f32 * TAU / 12.0;
+                    let (cs, sn, r) = (cosf(a), sinf(a), if ripe { 20.0 } else { 26.0 });
+                    f.line((x + cs * r, y + sn * r), (x + cs * (r + 6.0), y + sn * (r + 6.0)), 1.6, 1.6, c.alpha(v), c.alpha(v));
+                }
+            }
+            if sung > 0.0 {
+                f.blend(true);
+                f.glow(x, y, 90.0, WHITE.alpha(sung * 0.8));
+            }
+            let c = if sung > 0.0 || if def.law.clock { ripe } else { near } { WHITE } else { GOLD };
             f.blend(true);
             f.glow(x, y, 40.0, GOLD.alpha(v * 0.35));
             f.blend(false);
@@ -407,7 +445,7 @@ impl Game {
             for i in 0..10 {
                 f.line(point(i), point(i + 1), 1.4, 1.4, c.alpha(v), c.alpha(v));
             }
-            if def.law.order {
+            if def.law.order && !def.law.song {
                 // Beads: which one this is.
                 let n = total - self.knots.len() + nth + 1;
                 for i in 0..n {
@@ -586,6 +624,9 @@ impl Game {
             if self.room == 0 {
                 self.draw_lesson(f);
             }
+            if self.can_lie() {
+                self.draw_lie(f);
+            }
         }
     }
 
@@ -601,6 +642,21 @@ impl Game {
         f.ring(by.0, by.1, r, 2.0, WHITE);
         if length(by.0 - p.0, by.1 - p.1) > 50.0 {
             f.line(by, p, 2.0, 0.6, ALARM.alpha(0.8), ALARM.alpha(0.3));
+        }
+    }
+
+    /// On a mark: what it wants of you, and how far gone you are.
+    fn draw_lie(&self, f: &mut Frame) {
+        let (p, k) = (&self.p, (self.lying / crate::LIE).clamp(0.0, 1.0));
+        let (cap, word) = (self.caps()[3], "LIE DOWN");
+        let wide = button_wide(cap, word);
+        let x = (p.x - wide / 2.0).clamp(24.0, WIDTH - 24.0 - wide);
+        let y = if p.y < 120.0 { p.y + 48.0 } else { p.y - 70.0 };
+        f.blend(false);
+        f.quad([(x - 12.0, y - 14.0), (x + wide + 12.0, y - 14.0), (x + wide + 12.0, y + 29.0), (x - 12.0, y + 29.0)], [DARK.alpha(0.75); 4]);
+        button(f, cap, word, x, y, k > 0.0, 0.85);
+        if k > 0.0 {
+            f.ring(p.x, p.y, 70.0 - 44.0 * k, 4.0, ECHO.alpha(0.3 + 0.7 * k));
         }
     }
 

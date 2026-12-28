@@ -27,6 +27,8 @@ pub enum Sfx {
     Heart,
     /// One note of what she hums, 0 to 3.
     Hum(u8),
+    /// A knot singing; higher the later it comes.
+    Chime(u8),
 }
 
 struct Voice {
@@ -159,6 +161,11 @@ impl Synth {
                 self.voice(46.2, 0.9, 0.2, 1.9, 0.0, p);
             }
             Sfx::Heart => self.voice(62.0, 0.2, 0.6, 0.3, 0.0, p),
+            Sfx::Chime(n) => {
+                let f = [440.0, 523.3, 659.3, 880.0][n as usize % 4];
+                self.voice(f, 1.0, 0.17, 1.3, 0.0, p);
+                self.voice(f * 2.76, 1.0, 0.05, 0.6, 0.0, p);
+            }
             Sfx::Hum(n) => {
                 let f = [164.8, 196.0, 174.6, 146.8][n as usize % 4];
                 self.voice(f, 0.985, 0.1, 1.9, 0.02, p);

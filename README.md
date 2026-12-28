@@ -66,7 +66,9 @@ Saves: `~/.local/share/selvage/save.bin` on PC, `/switch/selvage/save.bin` on Sw
   over, a loom that drags you about, near-total dark, a tide of dark to outrun.
 - **Blades** have tempers. Some keep time; some run to the last thing they heard;
   jaws snap at noise; long hands turn back when it is loud.
-- **Locks**: knots (pulse), counted knots (in order), iron (trick a needle into
+- **Locks**: knots (pulse), counted knots (in order), knots that sing their order
+  (a new one each time), linked knots (each pulse turns its neighbours over too),
+  knots that only give while a clock hand is over them, iron (trick a needle into
   shooting it), two plates (your pulse leaves a husk), a reflection that has to
   sit down. No room can trap you: a test bot solves all of them.
 - **The shears** wait halfway. Pulse at the pin while they are stuck.
@@ -84,8 +86,8 @@ Saves: `~/.local/share/selvage/save.bin` on PC, `/switch/selvage/save.bin` on Sw
 - **Spools**, one in each of six rooms (the shears carry one), give a quarter
   back. If you are whole, you carry it and it takes your next fall.
 - **Laced corners** in six rooms hold what really happened. Each needs two of you:
-  one on each mark at the same moment. The only way is to have stood there, and
-  fallen. Once read, a corner stays open.
+  one on each mark at the same moment. Hold sneak on a mark to lie down there. It
+  costs a quarter, and that self stays on it. Once read, a corner stays open.
 - **She listens.** Needless noise is counted, second by second, for the whole life.
   From the twelfth room on, a loud life is followed, hummed to and ambushed; a
   quiet one finds fewer things awake. The walls say which you are.
