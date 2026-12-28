@@ -109,6 +109,14 @@ pub unsafe extern "C" fn game_quit(game: *const Game) -> u32 {
     (*game).quit as u32
 }
 
+/// How hard to shake the controller now, each 0 to 1.
+/// # Safety
+/// `game` must come from `game_new`; `slow` and `fast` must be writable.
+#[no_mangle]
+pub unsafe extern "C" fn game_rumble(game: *const Game, slow: *mut f32, fast: *mut f32) {
+    (*slow, *fast) = (*game).rumble();
+}
+
 /// If there is something to save, hands `write` the bytes once.
 /// # Safety
 /// `game` must come from `game_new`.

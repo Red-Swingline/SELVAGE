@@ -32,7 +32,72 @@ pub struct Law {
 
 pub const PLAIN: Law = Law { unravel: false, tide: 0.0, mirror: None, blind: false, drift: 0.0, order: false, husk: None, maw: false };
 
+/// A corner laced shut. It opens for two of you: one here, one from before.
+pub struct Nook {
+    /// Which corner of the cloth: left? top?
+    pub left: bool,
+    pub top: bool,
+    pub seats: [P; 2],
+    /// Which scrap of the story is in it.
+    pub scrap: usize,
+}
+
+impl Nook {
+    fn mirrored(&self, col: usize, row: usize) -> (usize, usize) {
+        // Count from the corner itself, so one shape serves all four.
+        (if self.left { col } else { COLS - 1 - col }, if self.top { row } else { ROWS - 1 - row })
+    }
+    fn wall(&self, col: usize, row: usize) -> bool {
+        let (c, r) = self.mirrored(col, row);
+        r == 3 && c <= 3
+    }
+    pub fn lace(&self, col: usize, row: usize) -> bool {
+        let (c, r) = self.mirrored(col, row);
+        c == 3 && r < 3
+    }
+    /// The laces, as a door-like patch of tiles.
+    pub fn laces(&self) -> R {
+        (if self.left { 3 } else { COLS as u8 - 4 }, if self.top { 1 } else { ROWS as u8 - 3 }, 1, 2)
+    }
+    /// Where the scrap lies.
+    pub fn heart(&self) -> P {
+        (if self.left { 2 } else { COLS as u8 - 2 }, if self.top { 2 } else { ROWS as u8 - 2 })
+    }
+}
+
+pub const SCRAPS: [[&str; 3]; 6] = [
+    ["SHE HAD ONE THREAD LEFT", "IT WOULD HAVE CLOSED THE TEAR", "SHE MADE YOU INSTEAD"],
+    ["THE OTHERS WERE COLD AT NIGHT", "THE WIND CAME IN BESIDE YOU", "YOU HEARD THEM AND LAY STILL"],
+    ["YOU ASKED HER WHAT WAS OUTSIDE", "SHE SAID NOTHING IS OUTSIDE", "YOU THOUGHT IT WAS A SECRET"],
+    ["YOU TOOK THE SCISSORS WHILE SHE SLEPT", "YOU ONLY MEANT TO MAKE A WINDOW", "THEY FIT YOUR HAND SO WELL"],
+    ["SHE WOKE AND SHE DID NOT SHOUT", "SHE PUT HER HAND OVER THE HOLE", "IT IS STILL THERE"],
+    ["THE DARK WAS NEVER CHASING YOU", "IT IS ONLY HER SHADOW", "SHE IS REACHING FOR YOU"],
+];
+
+/// Deep in, the walls say how you have been: too loud, or hardly there.
+pub fn overheard(room: usize, loud: bool) -> Option<&'static str> {
+    Some(match (room, loud) {
+        (16, true) => "SHE FOLLOWED THE SOUND THIS FAR",
+        (16, false) => "SHE HAS LOST THE THREAD OF YOU",
+        (17, true) => "SHE HUMS LOUDER, TO COVER YOU",
+        (17, false) => "HAS SOMEONE SEWN YOUR MOUTH TOO?",
+        (18, true) => "SHE KNOWS YOUR STEP",
+        (18, false) => "ARE YOU STILL THERE?",
+        (19, true) => "HUSH. HUSH. HUSH",
+        (19, false) => "EVEN THE DARK FORGOT YOU",
+        (20, true) => "YOU WOKE ALL OF US",
+        (20, false) => "NO ONE HEARD YOU COME IN",
+        (21, false) => "SHE IS HOLDING HER BREATH",
+        (22, true) => "SHE HEARD EVERY STEP. SHE COUNTED",
+        (22, false) => "KNOCK. SHE DOES NOT KNOW YOU CAME",
+        _ => return None,
+    })
+}
+
 pub struct Room {
+    /// Gives back a quarter of your thread, once in a life.
+    pub spool: Option<P>,
+    pub nook: Option<Nook>,
     pub law: Law,
     /// Nothing there at all. Dash across.
     pub gaps: &'static [R],
@@ -69,6 +134,8 @@ pub struct Room {
 }
 
 const EMPTY: Room = Room {
+    spool: None,
+    nook: None,
     law: PLAIN,
     gaps: &[],
     stalkers: &[],
@@ -95,6 +162,8 @@ const EMPTY: Room = Room {
 pub static ALL: [Room; 24] = [
     // Emptiness. Learn that the dark can be touched.
     Room {
+        // A first hole, wide enough to need a leap and cheap to fall in.
+        gaps: &[(24, 6, 7, 3)],
         walls: &[(11, 1, 2, 13), (22, 8, 2, 13), (31, 1, 2, 9)],
         spawn: (5, 6),
         exit: Some((36, 5)),
@@ -114,6 +183,7 @@ pub static ALL: [Room; 24] = [
     },
     // Three blades, three tempers: one keeps time, one listens, one waits.
     Room {
+        nook: Some(Nook { left: true, top: false, seats: [(5, 4), (12, 18)], scrap: 0 }),
         walls: &[(8, 1, 2, 8), (8, 13, 2, 8), (18, 1, 2, 8), (18, 13, 2, 8), (28, 1, 2, 8), (28, 13, 2, 8)],
         motes: &[(14, 19), (24, 3)],
         shears: &[((14, 3), (14, 19), 3.0)],
@@ -125,6 +195,7 @@ pub static ALL: [Room; 24] = [
         ..EMPTY
     },
     Room {
+        spool: Some((34, 4)),
         walls: &[(25, 1, 2, 8), (25, 13, 2, 8), (18, 13, 2, 8)],
         spawn: (4, 4),
         exit: Some((36, 16)),
@@ -150,6 +221,7 @@ pub static ALL: [Room; 24] = [
     },
     // Iron. Someone else has to cut it for you.
     Room {
+        nook: Some(Nook { left: false, top: true, seats: [(5, 18), (26, 10)], scrap: 1 }),
         walls: &[(7, 6, 3, 2), (30, 6, 3, 2), (18, 13, 4, 2)],
         needles: &[(20, 3)],
         irons: &[(12, 14), (28, 14)],
@@ -171,6 +243,7 @@ pub static ALL: [Room; 24] = [
     },
     // Walk softly, and by feel.
     Room {
+        spool: Some((21, 19)),
         walls: &[(8, 8, 2, 13), (16, 1, 2, 13), (24, 8, 2, 13), (31, 1, 2, 3), (31, 8, 2, 13)],
         spawn: (4, 18),
         exit: Some((36, 6)),
@@ -184,6 +257,7 @@ pub static ALL: [Room; 24] = [
     },
     // Jaws.
     Room {
+        nook: Some(Nook { left: true, top: true, seats: [(5, 18), (12, 4)], scrap: 2 }),
         walls: &[(8, 1, 2, 8), (8, 13, 2, 8), (14, 1, 2, 3), (14, 8, 2, 13), (20, 1, 2, 13), (20, 18, 2, 3), (26, 1, 2, 3), (26, 8, 2, 13), (32, 1, 2, 13), (32, 18, 2, 3)],
         exit: Some((36, 5)),
         jaws: &[(9, 11), (15, 6), (21, 16), (27, 6), (33, 16)],
@@ -228,6 +302,7 @@ pub static ALL: [Room; 24] = [
         ..EMPTY
     },
     Room {
+        nook: Some(Nook { left: true, top: false, seats: [(8, 4), (30, 18)], scrap: 3 }),
         walls: &[(13, 6, 2, 10), (25, 6, 2, 10)],
         mimics: &[(19, 4), (19, 18), (32, 9)],
         knots: &[(19, 10)],
@@ -250,6 +325,7 @@ pub static ALL: [Room; 24] = [
     },
     // Two plates. One of you.
     Room {
+        spool: Some((36, 4)),
         walls: &[(28, 1, 2, 8), (28, 13, 2, 8), (16, 6, 2, 15)],
         mimics: &[(22, 16), (34, 6)],
         law: Law { husk: Some((24, 6)), ..PLAIN },
@@ -263,6 +339,7 @@ pub static ALL: [Room; 24] = [
     },
     // The hours.
     Room {
+        nook: Some(Nook { left: true, top: true, seats: [(6, 16), (34, 17)], scrap: 4 }),
         walls: &[(19, 9, 2, 4)],
         hands: &[((12, 11), 7.0, 1.0), ((27, 11), 6.0, -1.25)],
         knots: &[(12, 5), (27, 16), (20, 3)],
@@ -296,6 +373,7 @@ pub static ALL: [Room; 24] = [
         ..EMPTY
     },
     Room {
+        spool: Some((36, 4)),
         walls: &[(31, 1, 2, 8), (31, 13, 2, 8), (22, 1, 2, 14)],
         law: Law { husk: Some((26, 11)), ..PLAIN },
         stalkers: &[((28, 3), (28, 19))],
@@ -321,6 +399,7 @@ pub static ALL: [Room; 24] = [
         ..EMPTY
     },
     Room {
+        nook: Some(Nook { left: true, top: true, seats: [(6, 15), (22, 18)], scrap: 5 }),
         walls: &[(9, 9, 3, 4), (17, 4, 3, 3), (17, 15, 3, 3), (25, 9, 3, 4)],
         snips: &[(14, 4), (14, 18), (22, 11), (30, 5), (30, 17)],
         mimics: &[(21, 19)],
@@ -343,6 +422,7 @@ pub static ALL: [Room; 24] = [
         ..EMPTY
     },
     Room {
+        spool: Some((36, 13)),
         walls: &[(1, 1, 38, 7), (1, 15, 38, 6)],
         mimics: &[(14, 10), (21, 13), (28, 10)],
         motes: &[(35, 9)],
@@ -359,6 +439,112 @@ pub static ALL: [Room; 24] = [
     },
 ];
 
+/// The same rooms, woven another way. Which you get changes with every death.
+/// The words, and what the room asks of you, stay as they were.
+pub static OTHERS: [(usize, Room); 8] = [
+    (1, Room {
+        walls: &[(8, 9, 3, 4), (16, 3, 3, 4), (16, 15, 3, 4), (26, 9, 3, 4)],
+        motes: &[(17, 11)],
+        snips: &[(22, 10), (32, 5)],
+        knots: &[(27, 17)],
+        words_at: (22, 13),
+        ..EMPTY
+    }),
+    (3, Room {
+        spool: Some((34, 19)),
+        walls: &[(25, 1, 2, 16), (18, 1, 2, 9)],
+        spawn: (4, 17),
+        exit: Some((36, 5)),
+        motes: &[(32, 3)],
+        snips: &[(21, 14), (33, 12)],
+        plate: Some((13, 11)),
+        door: Some((25, 17, 2, 4)),
+        hold: 2.65,
+        words_at: (12, 5),
+        ..EMPTY
+    }),
+    (6, Room {
+        law: Law { drift: 150.0, ..PLAIN },
+        gaps: &[(9, 1, 4, 8), (9, 14, 4, 7), (18, 4, 5, 5), (18, 14, 5, 4), (28, 8, 4, 7)],
+        knots: &[(21, 11), (30, 4)],
+        motes: &[(20, 2), (35, 18)],
+        words_at: (25, 12),
+        ..EMPTY
+    }),
+    (7, Room {
+        spool: Some((21, 3)),
+        walls: &[(8, 1, 2, 13), (16, 8, 2, 13), (24, 1, 2, 13), (31, 8, 2, 13)],
+        spawn: (4, 4),
+        exit: Some((36, 17)),
+        motes: &[(12, 3), (28, 19)],
+        law: Law { blind: true, ..PLAIN },
+        snips: &[(13, 7), (21, 6), (20, 16), (28, 5)],
+        knots: &[(20, 11), (28, 9)],
+        words_at: (12, 13),
+        ..EMPTY
+    }),
+    (9, Room {
+        law: Law { tide: 125.0, ..PLAIN },
+        walls: &[(9, 7, 2, 14), (16, 1, 2, 14), (23, 7, 2, 14), (30, 1, 2, 14)],
+        gaps: &[(11, 9, 5, 3)],
+        spawn: (4, 18),
+        exit: Some((36, 4)),
+        snips: &[(20, 9)],
+        jaws: &[(31, 17)],
+        motes: &[(13, 19), (27, 4)],
+        words_at: (20, 13),
+        ..EMPTY
+    }),
+    (11, Room {
+        walls: &[(10, 5, 2, 12), (20, 1, 2, 9), (20, 13, 2, 8), (30, 5, 2, 12)],
+        moths: &[(15, 11), (25, 4)],
+        law: Law { order: true, ..PLAIN },
+        knots: &[(25, 18), (15, 4), (35, 4)],
+        motes: &[(15, 18), (6, 4)],
+        words_at: (25, 11),
+        ..EMPTY
+    }),
+    (17, Room {
+        walls: &[(9, 4, 2, 5), (9, 13, 2, 5), (18, 9, 4, 4), (30, 4, 2, 5), (30, 13, 2, 5)],
+        law: Law { drift: 120.0, ..PLAIN },
+        exit: Some((37, 11)),
+        needles: &[(14, 19), (25, 3)],
+        irons: &[(14, 13), (25, 9)],
+        moths: &[(34, 5)],
+        knots: &[(20, 5), (20, 17)],
+        motes: &[(6, 19), (35, 18), (26, 19)],
+        words_at: (20, 7),
+        ..EMPTY
+    }),
+    (19, Room {
+        law: Law { blind: true, order: true, ..PLAIN },
+        walls: &[(19, 1, 2, 5), (19, 16, 2, 5)],
+        hands: &[((13, 11), 5.5, 1.0), ((27, 11), 5.5, -1.0)],
+        knots: &[(13, 4), (27, 18), (27, 4), (13, 18)],
+        motes: &[(20, 11), (35, 4)],
+        words_at: (20, 14),
+        ..EMPTY
+    }),
+];
+
+/// Every layout there is: 0 to 23 in order, then the others.
+pub const LAYOUTS: usize = ALL.len() + OTHERS.len();
+
+pub fn lay(id: usize) -> &'static Room {
+    if id < ALL.len() { &ALL[id] } else { &OTHERS[id - ALL.len()].1 }
+}
+
+/// The layout of `room` in a life woven this way.
+pub fn place(room: usize, woven: u32) -> usize {
+    OTHERS.iter().position(|o| o.0 == room && woven >> room & 1 == 1).map_or(room, |i| ALL.len() + i)
+}
+
+/// The first life walks the cloth as it was. After that it is never quite the same.
+pub fn weave(lives: u32) -> u32 {
+    let bits = lives.wrapping_mul(0x9E37_79B1) >> 24;
+    OTHERS.iter().enumerate().filter(|(i, _)| bits >> i & 1 == 1).fold(0, |w, (_, o)| w | 1 << o.0)
+}
+
 pub fn at(p: P) -> (f32, f32) {
     (p.0 as f32 * TILE, p.1 as f32 * TILE + TOP)
 }
@@ -370,6 +556,7 @@ pub fn is_wall(room: &Room, col: usize, row: usize) -> bool {
         || col >= COLS - 1
         || row >= ROWS - 1
         || room.walls.iter().any(|&w| inside(w, col, row))
+        || room.nook.as_ref().is_some_and(|n| n.wall(col, row))
 }
 
 pub fn inside(r: R, col: usize, row: usize) -> bool {

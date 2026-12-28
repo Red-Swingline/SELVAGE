@@ -1,18 +1,22 @@
 use super::*;
 use alloc::collections::VecDeque;
 use life::Sample;
-use rooms::{inside, is_wall, ALL};
+use rooms::{inside, is_wall, lay, ALL, LAYOUTS, OTHERS};
 
 const FRAME: f32 = 1.0 / 60.0;
 type Node = (usize, usize);
 
+fn layouts() -> impl Iterator<Item = (usize, &'static rooms::Room)> {
+    (0..LAYOUTS).map(|i| (i, lay(i)))
+}
+
 /// Tile corners the player's body fits on.
 fn open(room: usize, n: Node, door_shut: bool) -> bool {
-    let def = &ALL[room];
+    let def = lay(room);
     let (x, y) = n;
     x >= 1 && y >= 1 && x < COLS && y < ROWS
         && [(x - 1, y - 1), (x, y - 1), (x - 1, y), (x, y)].iter().all(|&(c, r)| {
-            !is_wall(def, c, r) && !(door_shut && def.door.is_some_and(|d| inside(d, c, r)))
+            !is_wall(def, c, r) && !def.nook.as_ref().is_some_and(|n| n.lace(c, r)) && !(door_shut && def.door.is_some_and(|d| inside(d, c, r)))
         })
 }
 
@@ -48,7 +52,7 @@ fn u(p: (u8, u8)) -> Node {
 
 #[test]
 fn every_room_can_be_passed_without_an_echo() {
-    for (i, r) in ALL.iter().enumerate() {
+    for (i, r) in layouts() {
         let Some(exit) = r.exit else { continue };
         if r.door.is_none() {
             for &goal in r.knots.iter().chain(r.irons).chain([&exit]) {
@@ -83,7 +87,7 @@ fn over_gap(r: &rooms::Room, p: (u8, u8)) -> bool {
 
 #[test]
 fn every_gap_can_be_dashed() {
-    for (i, r) in ALL.iter().enumerate().filter(|(_, r)| !r.gaps.is_empty()) {
+    for (i, r) in layouts().filter(|(_, r)| !r.gaps.is_empty()) {
         // Flood over firm ground, leaping at most five tiles in a line.
         let firm = |n: Node| open(i, n, true) && !over_gap(r, (n.0 as u8, n.1 as u8));
         let mut seen = vec![false; (COLS + 1) * (ROWS + 1)];
@@ -105,7 +109,7 @@ fn every_gap_can_be_dashed() {
                 }
             }
         }
-        for &p in r.knots.iter().chain(r.motes).chain(&r.exit).chain([&r.spawn]) {
+        for &p in r.knots.iter().chain(r.motes).chain(&r.spool).chain(&r.exit).chain([&r.spawn]) {
             let n = u(p);
             assert!(seen[n.1 * (COLS + 1) + n.0], "room {i}: {p:?} is over nothing, or out of reach");
         }
@@ -145,7 +149,7 @@ fn walking_into_a_gap_costs_you_and_puts_you_back() {
 
 #[test]
 fn the_tide_can_be_outrun() {
-    for (i, r) in ALL.iter().enumerate().filter(|(_, r)| r.law.tide > 0.0) {
+    for (i, r) in layouts().filter(|(_, r)| r.law.tide > 0.0) {
         let p = path(i, u(r.spawn), u(r.exit.unwrap()), true).unwrap();
         let mut worst = f32::MAX;
         for (k, n) in p.iter().enumerate() {
@@ -160,9 +164,9 @@ fn the_tide_can_be_outrun() {
 
 #[test]
 fn nothing_stands_in_a_wall_or_on_the_player() {
-    for (i, r) in ALL.iter().enumerate() {
+    for (i, r) in layouts() {
         assert!(open(i, u(r.spawn), true), "room {i} spawn");
-        for &p in r.motes.iter().chain(r.snips).chain(r.needles).chain(r.mimics).chain(r.knots).chain(r.irons).chain(r.jaws).chain(r.plate.iter()).chain(r.law.husk.iter()).chain(r.law.mirror.iter()).chain(r.exit.iter()) {
+        for &p in r.motes.iter().chain(r.snips).chain(r.needles).chain(r.mimics).chain(r.knots).chain(r.irons).chain(r.jaws).chain(&r.spool).chain(r.plate.iter()).chain(r.law.husk.iter()).chain(r.law.mirror.iter()).chain(r.exit.iter()) {
             assert!(open(i, u(p), true), "room {i}: {p:?} in a wall");
         }
         let (sx, sy) = at(r.spawn);
@@ -243,8 +247,8 @@ fn walk_to(g: &mut Game, to: Node, door_shut: bool) -> bool {
     // The nearest open corner: wind may have us up against a wall.
     let (x, y) = g.position();
     let near = |n: &Node| length(n.0 as f32 * TILE - x, n.1 as f32 * TILE + TOP - y);
-    let from = (0..=COLS).flat_map(|c| (0..=ROWS).map(move |r| (c, r))).filter(|&n| open(start, n, door_shut)).min_by(|a, b| near(a).total_cmp(&near(b))).unwrap();
-    let Some(route) = path(g.room, from, to, door_shut) else { return false };
+    let from = (0..=COLS).flat_map(|c| (0..=ROWS).map(move |r| (c, r))).filter(|&n| open(g.place, n, door_shut)).min_by(|a, b| near(a).total_cmp(&near(b))).unwrap();
+    let Some(route) = path(g.place, from, to, door_shut) else { return false };
     route.into_iter().all(|n| g.room != start || leg(g, n))
 }
 
@@ -259,7 +263,7 @@ fn behind(g: &Game, iron: (f32, f32)) -> Option<Node> {
                 let (ix, iy) = (iron.0 - n.x, iron.1 - n.y);
                 let (along, off) = (ix * dir.0 + iy * dir.1, (ix * dir.1 - iy * dir.0).abs());
                 let clear = (0..(d / 8.0) as usize).all(|k| !g.blocked(n.x + dir.0 * k as f32 * 8.0, n.y + dir.1 * k as f32 * 8.0));
-                if open(g.room, (col, row), true) && along > 0.0 && along + 45.0 < d && d > 200.0 && d < 740.0 && off < 12.0 && clear {
+                if open(g.place, (col, row), true) && along > 0.0 && along + 45.0 < d && d > 200.0 && d < 740.0 && off < 12.0 && clear {
                     best = Some((col, row));
                 }
             }
@@ -305,8 +309,8 @@ fn seat_twin(room: usize, me: Node, twin: Node, seat: Node) -> Option<Vec<Node>>
 
 /// Solve the room the way it asks to be solved.
 fn solve(g: &mut Game) -> Result<(), String> {
-    let room = g.room;
-    let def = &ALL[room];
+    let (room, was) = (g.place, g.room);
+    let def = lay(room);
     let done = |ok: bool, what: &str| if ok { Ok(()) } else { Err(format!("room {room}: {what}")) };
     if g.maw.is_some() {
         hunt(g);
@@ -347,7 +351,7 @@ fn solve(g: &mut Game) -> Result<(), String> {
     }
     done(!g.laced(), "still laced")?;
     walk_to(g, u(def.exit.unwrap()), false);
-    done(g.room == room + 1, "never left")
+    done(g.room == was + 1, "never left")
 }
 
 /// Wait for the great shears to bury themselves, then go for the pin.
@@ -568,20 +572,35 @@ fn the_first_only_bleeds_when_spent() {
 
 #[test]
 fn saves_from_older_versions_still_load() {
-    let life = Life { rooms: vec![vec![Sample { x: 5, y: 6, flags: PULSED }; 9]; 10] };
-    let new = Save { lives: 4, wins: 1, seen: 0, first: Some(life.clone()), recent: vec![life.clone()] };
-    for version in [b'1', b'2'] {
-        let mut b = new.to_bytes();
-        b.truncate(b.len() - 4);
-        b[3] = version;
-        if version == b'1' {
-            b.remove(12); // `seen` did not exist
+    let life = Life { rooms: vec![vec![Sample { x: 5, y: 6, flags: PULSED }; 9]; 10], woven: 0 };
+    let bytes = |l: &Life| {
+        let mut b = vec![l.rooms.len() as u8];
+        for r in &l.rooms {
+            b.extend((r.len() as u32).to_le_bytes());
+            for s in r {
+                b.extend(s.x.to_le_bytes());
+                b.extend(s.y.to_le_bytes());
+                b.push(s.flags);
+            }
         }
+        b
+    };
+    for version in [b'1', b'2', b'3'] {
+        let mut b = [b"SLV", &[version][..], &4u32.to_le_bytes(), &1u32.to_le_bytes()].concat();
+        if version != b'1' {
+            b.push(5); // `seen` did not exist in the first
+        }
+        b.extend([1, 1]);
+        b.extend(bytes(&life));
+        b.extend(bytes(&life));
         let sum = b.iter().fold(0x811C_9DC5u32, |h, &x| (h ^ x as u32).wrapping_mul(0x0100_0193));
         b.extend(sum.to_le_bytes());
         let old = Save::from_bytes(&b).expect("loads");
-        assert_eq!((old.lives, old.wins, old.first), (4, 1, Some(life.clone())));
-        assert!(old.recent.is_empty(), "the rooms they walked have moved");
+        assert_eq!((old.lives, old.wins, old.seen, &old.first), (4, 1, if version == b'1' { 0 } else { 5 }, &Some(life.clone())));
+        // The rooms the oldest walked have moved since.
+        assert_eq!(old.recent.len(), (version == b'3') as usize);
+        assert!(old.run.is_none() && old.scraps == 0 && (old.hush, old.calm, old.numb) == (0, 0, false));
+        assert_eq!(Save::from_bytes(&old.to_bytes()), Some(old));
     }
 }
 
@@ -690,7 +709,7 @@ fn death_restarts_and_leaves_an_echo() {
     g.hurt(500.0, (0.0, 0.0));
     assert!(matches!(g.scene, Scene::Dying(_)) && g.save_dirty);
     assert!(g.save.first.is_some() && g.save.lives == 1);
-    for _ in 0..60 * 3 {
+    for _ in 0..193 {
         g.update(FRAME, &Input::default());
     }
     assert_eq!((g.scene, g.room, g.echoes.len()), (Scene::Play, 0, 1));
@@ -730,7 +749,7 @@ fn an_echo_holds_the_door() {
     let s = Sample { x: x as i16, y: y as i16, flags: 0 };
     let mut rooms = vec![Vec::new(); 3];
     rooms.push(vec![s; 900]);
-    g.save.recent.push(Life { rooms });
+    g.save.recent.push(Life { rooms, woven: 0 });
     g.start(3);
     for _ in 0..60 * 5 {
         g.update(FRAME, &Input::default());
@@ -789,7 +808,7 @@ fn dashing_kills_a_snip_and_touching_one_hurts() {
 
 #[test]
 fn the_first_fights_with_your_rhythm() {
-    let mut life = Life { rooms: vec![Vec::new()] };
+    let mut life = Life { rooms: vec![Vec::new()], woven: 0 };
     for i in 0..200 {
         life.record(0.0, 0.0, if i % 30 == 29 { if i % 60 == 59 { PULSED } else { DASHED } } else { 0 });
     }
@@ -803,9 +822,11 @@ fn the_first_fights_with_your_rhythm() {
 #[test]
 fn saves_survive_a_round_trip_and_reject_damage() {
     let mut save = Save { lives: 7, wins: 1, seen: 5, ..Default::default() };
-    let life = Life { rooms: vec![vec![Sample { x: -3, y: 700, flags: 3 }; 40], vec![]] };
+    let life = Life { rooms: vec![vec![Sample { x: -3, y: 700, flags: 3 }; 40], vec![]], woven: 0 };
     save.first = Some(life.clone());
-    save.recent = vec![life; 3];
+    save.recent = vec![life.clone(); 3];
+    (save.scraps, save.hush, save.calm, save.numb) = (9, 3, 4, true);
+    save.run = Some(life::Run { cut: true, room: 2, spare: 1, cap: 50.0, light: 31.5, ear: 0.7, taken: 8, life: Life { woven: 10, ..life } });
     let bytes = save.to_bytes();
     assert_eq!(Save::from_bytes(&bytes), Some(save));
     for cut in 0..bytes.len() {
@@ -824,9 +845,9 @@ fn sound_is_clean_and_never_runs_away() {
     use Sfx::*;
     let mut s = Synth::new();
     let mut buf = vec![0i16; 9600];
-    (s.danger, s.light) = (1.0, 0.1);
+    s.danger = 1.0;
     for round in 0..60 {
-        for x in [Step, Dash, Pulse, Kill, Hurt, Death, Mote, Alert, Aim, Fire, Plate, Seam, Clash, Refuse, Bell, Strike, Catch, Breath] {
+        for x in [Step, Dash, Pulse, Kill, Hurt, Death, Mote, Alert, Aim, Fire, Plate, Seam, Clash, Refuse, Bell, Strike, Catch, Breath, Heart, Hum(0), Hum(3)] {
             if round < 20 {
                 s.play(x, 0.5);
             }
@@ -844,6 +865,7 @@ fn chaos(rooms: core::ops::Range<usize>) {
         g.start(room);
         g.rng = 77 + room as u32;
         g.cut = room % 2 == 1;
+        g.ear = (room % 3) as f32 / 2.0;
         let mut r = Game::new(None);
         for i in 0..1500 {
             let mut input = Input { move_x: r.random() * 4.0 - 2.0, move_y: r.random() * 4.0 - 2.0, ..Default::default() };
@@ -891,6 +913,14 @@ fn chaos_e() {
 #[test]
 fn chaos_f() {
     chaos(20..24);
+}
+#[test]
+fn chaos_g() {
+    chaos(24..28);
+}
+#[test]
+fn chaos_h() {
+    chaos(28..LAYOUTS);
 }
 
 /// Plays rooms for real, no immortality, and saves the button presses for the
@@ -1031,7 +1061,7 @@ fn a_fall_costs_a_quarter_and_the_fourth_ends_the_life() {
         g.knots.clear();
         g.hurt(500.0, (0.0, 0.0));
         assert!(matches!(g.scene, Scene::Dying(_)));
-        idle(&mut g, 100);
+        idle(&mut g, 133);
         // The same room, whole again, with a shorter thread and yourself for company.
         assert_eq!((g.scene, g.room, g.cap, g.knots.len()), (Scene::Play, 1, left, ALL[1].knots.len()));
         assert!(g.p.light <= left && g.p.light > left - 3.0, "{}", g.p.light);
@@ -1045,7 +1075,7 @@ fn a_fall_costs_a_quarter_and_the_fourth_ends_the_life() {
     }
     assert!(Save::from_bytes(&g.save.to_bytes()).is_some_and(|s| s == g.save));
     g.hurt(500.0, (0.0, 0.0));
-    idle(&mut g, 60 * 3);
+    idle(&mut g, 60 * 4);
     assert_eq!((g.scene, g.room, g.cap, g.save.lives), (Scene::Play, 0, FULL, 1));
     assert_eq!(g.save.first.as_ref().map(|l| l.rooms.len()), Some(rooms));
     // Those who only fell wait in the room where they did.
@@ -1061,7 +1091,7 @@ fn the_dead_wake_nothing_and_only_a_cutters_hold_a_grudge() {
         let (x, y) = at(ALL[1].spawn);
         let path = (0..400).map(|i| Sample { x: x as i16, y: y as i16, flags: [DASHED, PULSED, 0][i % 3] }).collect::<Vec<_>>();
         for _ in 0..3 {
-            g.save.recent.push(Life { rooms: vec![Vec::new(), path.clone()] });
+            g.save.recent.push(Life { rooms: vec![Vec::new(), path.clone()], woven: 0 });
         }
         g.start(1);
         assert_eq!(g.echoes.len(), 1);
@@ -1074,4 +1104,355 @@ fn the_dead_wake_nothing_and_only_a_cutters_hold_a_grudge() {
         assert_eq!(g.p.light < light, cut);
         assert_eq!(g.scene, Scene::Play);
     }
+}
+
+#[test]
+fn every_other_weave_can_be_solved() {
+    for id in ALL.len()..LAYOUTS {
+        let (room, def) = (OTHERS[id - ALL.len()].0, lay(id));
+        let was = &ALL[room];
+        // The room still asks the same of you, so its words still hold.
+        assert_eq!((def.spool.is_some(), def.plate.is_some(), def.law.husk.is_some()), (was.spool.is_some(), was.plate.is_some(), was.law.husk.is_some()));
+        assert_eq!((def.law.tide, def.law.drift, def.law.blind, def.law.order), (was.law.tide, was.law.drift, was.law.blind, was.law.order));
+        let mut g = Game::new(None);
+        g.start(id);
+        assert_eq!((g.room, g.place), (room, id));
+        g.immortal = true;
+        if let Err(e) = solve(&mut g) {
+            panic!("{e}, at {:?}", g.position());
+        }
+    }
+}
+
+#[test]
+fn death_weaves_the_cloth_anew_but_the_first_life_sees_it_plain() {
+    assert_eq!(rooms::weave(0), 0);
+    let all = OTHERS.iter().fold(0, |w, o| w | 1 << o.0);
+    let mut met = 0;
+    for lives in 1..12 {
+        let w = rooms::weave(lives);
+        assert!(w & !all == 0 && w != rooms::weave(lives - 1), "{lives}: {w:b}");
+        met |= w;
+    }
+    assert_eq!(met, all);
+    // Nobody walks through walls that were not there for them.
+    for woven in [0, 1 << 3] {
+        let mut g = Game::new(None);
+        let s = Sample { x: 200, y: 300, flags: 0 };
+        let mut rooms = vec![Vec::new(); 3];
+        rooms.push(vec![s; 90]);
+        g.save.recent.push(Life { rooms, woven });
+        g.start(3);
+        assert_eq!(g.echoes.len(), (woven == 0) as usize);
+    }
+}
+
+/// Everything a body can walk to from the start with the laces shut or open.
+fn within_reach(id: usize, laces: bool) -> Vec<Node> {
+    let def = lay(id);
+    let ok = |n: Node| {
+        let (x, y) = n;
+        x >= 1 && y >= 1 && x < COLS && y < ROWS
+            && [(x - 1, y - 1), (x, y - 1), (x - 1, y), (x, y)].iter().all(|&(c, r)| !is_wall(def, c, r) && !(laces && def.nook.as_ref().is_some_and(|n| n.lace(c, r))))
+    };
+    let mut seen = vec![u(def.spawn)];
+    let mut i = 0;
+    while i < seen.len() {
+        let n = seen[i];
+        for m in [(n.0 + 1, n.1), (n.0 - 1, n.1), (n.0, n.1 + 1), (n.0, n.1 - 1)] {
+            if ok(m) && !seen.contains(&m) {
+                seen.push(m);
+            }
+        }
+        i += 1;
+    }
+    seen
+}
+
+#[test]
+fn a_nook_opens_only_for_two_of_you() {
+    let mut scraps = 0u8;
+    for (id, def) in layouts() {
+        let Some(n) = &def.nook else { continue };
+        assert!(def.law.husk.is_none(), "a husk is not one of you");
+        scraps |= 1 << n.scrap;
+        let heart = u(n.heart());
+        assert!(!within_reach(id, true).contains(&heart) && within_reach(id, false).contains(&heart), "room {id}");
+        let ((ax, ay), (bx, by)) = (at(n.seats[0]), at(n.seats[1]));
+        assert!(length(ax - bx, ay - by) > 200.0);
+        for s in n.seats {
+            assert!(within_reach(id, true).contains(&u(s)), "room {id}: {s:?}");
+            for &(p, reach, _) in def.hands {
+                assert!(length(at(p).0 - at(s).0, at(p).1 - at(s).1) > reach * TILE + 24.0, "room {id}: {s:?} is swept");
+            }
+        }
+        for (company, opens) in [(false, false), (true, true)] {
+            let mut g = Game::new(None);
+            if company {
+                // Someone who stood on the first seat a good while, and fell there.
+                let mut rooms = vec![Vec::new(); id];
+                rooms.push(vec![Sample { x: ax as i16, y: ay as i16, flags: 0 }; 600]);
+                g.save.recent.push(Life { rooms, woven: 0 });
+            }
+            g.start(id);
+            g.immortal = true;
+            assert!(walk_to(&mut g, u(n.seats[1]), true), "room {id}");
+            idle(&mut g, 40);
+            assert_eq!(g.unlaced, opens, "room {id}");
+            if opens {
+                (g.p.x, g.p.y) = at(if n.left { (6, n.heart().1) } else { (34, n.heart().1) });
+                assert!(leg(&mut g, heart), "room {id}: cannot get in");
+                assert_eq!(g.save.scraps, 1 << n.scrap);
+                assert!(g.save_dirty && g.reading.is_some());
+                g.draw();
+                // Safe in here, for as long as you like.
+                g.immortal = false;
+                let light = g.p.light;
+                g.hurt(50.0, (0.0, 0.0));
+                idle(&mut g, 60 * 4);
+                assert!(g.p.light == light && !g.p.out);
+                // Once read, it is never laced again.
+                g.start(id);
+                assert!(g.unlaced);
+            }
+        }
+    }
+    assert_eq!(scraps, 0b11_1111);
+    assert!(rooms::SCRAPS.iter().flatten().flat_map(|l| l.chars()).all(font::supported));
+}
+
+#[test]
+fn a_spool_mends_a_quarter_once_or_takes_the_next_fall() {
+    assert_eq!((0..ALL.len()).filter(|&i| ALL[i].spool.is_some()).count(), 5);
+    let take = |g: &mut Game| {
+        (g.p.x, g.p.y) = g.spool.expect("there is one");
+        g.update(FRAME, &Input::default());
+        assert!(g.spool.is_none());
+    };
+    let mut g = Game::new(None);
+    g.start(3);
+    g.cap = 50.0;
+    g.p.light = 40.0;
+    take(&mut g);
+    assert_eq!((g.cap, g.spare), (75.0, 0));
+    assert!(g.p.light > 60.0);
+    // Falling here again does not bring it back.
+    g.hurt(500.0, (0.0, 0.0));
+    idle(&mut g, 133);
+    assert_eq!((g.scene, g.cap, g.spool), (Scene::Play, 50.0, None));
+    // Whole already: carry it, and it goes instead of you.
+    let mut g = Game::new(None);
+    g.start(7);
+    take(&mut g);
+    assert_eq!((g.cap, g.spare), (FULL, 1));
+    for (cap, spare) in [(FULL, 0), (75.0, 0)] {
+        g.p.safe = 0.0;
+        g.hurt(500.0, (0.0, 0.0));
+        idle(&mut g, 133);
+        assert_eq!((g.scene, g.cap, g.spare), (Scene::Play, cap, spare));
+    }
+    // And the shears drop one.
+    let mut g = Game::new(None);
+    g.start(10);
+    g.immortal = true;
+    hunt(&mut g);
+    assert!(g.spool.is_some());
+}
+
+#[test]
+fn a_life_put_down_can_be_picked_up_but_death_cannot_be_undone() {
+    let mut g = Game::new(None);
+    g.start(24);
+    g.cut = true;
+    (g.cap, g.spare, g.taken, g.p.light) = (50.0, 1, 8, 33.0);
+    // Leave by the pause.
+    g.update(FRAME, &Input { pause: 1, ..Default::default() });
+    g.update(FRAME, &Input::default());
+    g.update(FRAME, &Input { pulse: 1, ..Default::default() });
+    assert!(g.scene == Scene::Title && g.save_dirty);
+    let mut g = Game::new(Some(&g.save.to_bytes()));
+    idle(&mut g, 5);
+    assert_eq!(g.scene, Scene::Title, "it waits to be asked");
+    for _ in 0..90 {
+        if g.scene == Scene::Title {
+            g.draw();
+            g.update(FRAME, &Input { move_y: -1.0, ..Default::default() });
+        }
+    }
+    assert_eq!((g.scene, g.room, g.place, g.cut, g.cap, g.spare, g.taken), (Scene::Play, 1, 24, true, 50.0, 1, 8));
+    assert!((g.p.light - 33.0).abs() < 1.0);
+    // Every fall is written down at once, before you could pull the plug.
+    g.spare = 0;
+    g.p.safe = 0.0;
+    g.hurt(500.0, (0.0, 0.0));
+    assert_eq!(g.save.run.as_ref().map(|r| (r.cap, r.room)), Some((25.0, 1)));
+    idle(&mut g, 133);
+    g.p.safe = 0.0;
+    g.hurt(500.0, (0.0, 0.0));
+    assert!(g.save.run.is_none() && g.save.lives == 1);
+}
+
+#[test]
+fn everything_stops_for_a_moment_when_you_fall() {
+    let mut g = Game::new(None);
+    g.start(2);
+    idle(&mut g, 30);
+    let by = (g.p.x + 60.0, g.p.y);
+    g.hurt(500.0, by);
+    let (time, blade) = (g.time, g.shears[0].y);
+    for _ in 0..25 {
+        g.update(FRAME, &Input { move_x: 1.0, ..Default::default() });
+        g.draw();
+    }
+    assert_eq!((g.time, g.shears[0].y, g.killer), (time, blade, Some(by)));
+    assert_eq!(g.seen(by.0, by.1), 1.0);
+    idle(&mut g, 30);
+    assert!(g.time > time);
+}
+
+#[test]
+fn she_hears_a_loud_life_and_loses_a_quiet_one() {
+    let foes = |ear: f32| {
+        let mut g = Game::new(None);
+        g.start(20);
+        g.ear = ear;
+        g.enter(20);
+        let body = HALF - 1.0;
+        assert!(g.snips.iter().all(|s| !g.box_blocked(s.x, s.y, body)));
+        (g.snips.len(), g.loud(), g.quiet())
+    };
+    let plain = ALL[20].snips.len();
+    assert_eq!(foes(0.45), (plain, false, false));
+    assert_eq!(foes(1.0), (plain + 1, true, false));
+    assert_eq!(foes(0.0), (plain - 1, false, true));
+    // Whoever waits must be somewhere you can get to, and be cut down.
+    for (id, def) in layouts().filter(|(_, r)| r.exit.is_some()) {
+        let mut g = Game::new(None);
+        g.start(id);
+        g.ear = 1.0;
+        g.enter(g.room);
+        if g.room >= REACHES && g.snips.len() > def.snips.len() {
+            let s = g.snips.last().unwrap();
+            assert!(within_reach(id, true).contains(&here(s.x, s.y)), "room {id}: {:?}", here(s.x, s.y));
+        }
+    }
+    // Shouting through room after room makes her sure; creeping makes her doubt.
+    for (din, loud) in [(18.0, true), (4.0, false)] {
+        let mut g = Game::new(None);
+        g.start(12);
+        for _ in 0..6 {
+            (g.din, g.room_time) = (din, 40.0);
+            g.listen();
+        }
+        assert_eq!((g.loud(), g.quiet()), (loud, !loud));
+    }
+    for room in 0..ALL.len() {
+        for w in [true, false].into_iter().filter_map(|l| rooms::overheard(room, l)) {
+            assert!(w.chars().all(font::supported) && room >= REACHES, "{w}");
+        }
+    }
+}
+
+#[test]
+fn the_first_leaves_itself_behind_and_it_can_be_cut_down() {
+    let mut g = Game::new(None);
+    g.start(ALL.len() - 1);
+    g.immortal = true;
+    for i in 0..60 * 200 {
+        let f = g.first.as_ref().expect("still standing");
+        if !g.shades.is_empty() {
+            break;
+        }
+        let (dir, d) = toward(g.position(), (f.x, f.y));
+        let strike = matches!(f.mood, Mood::Spent(_)) && d < 150.0;
+        g.update(FRAME, &Input { move_x: dir.0, move_y: dir.1, dash: (strike && i % 2 == 0) as u32, ..Default::default() });
+    }
+    assert!(g.shades.len() == 1 && g.shades[0].path.len() > 20);
+    idle(&mut g, 110);
+    g.draw();
+    let s = &g.shades[0];
+    assert!(s.t > 0.0);
+    (g.p.x, g.p.y) = (s.at().0, s.at().1);
+    g.p.dash_wait = 0.0;
+    // Towards the middle: a pillar at your shoulder would stop the dash.
+    let ((dx, dy), _) = toward(g.position(), (WIDTH / 2.0, HEIGHT / 2.0));
+    g.update(FRAME, &Input { move_x: dx, move_y: dy, dash: 1, ..Default::default() });
+    let s = g.shades.first().map(|s| (s.t, s.at()));
+    assert!(s.is_none(), "{s:?} {:?} {} {} {:?}", g.position(), g.p.dash_left, g.p.dash_wait, g.scene);
+}
+
+#[test]
+fn settings_change_while_held_and_are_kept() {
+    let mut g = Game::new(None);
+    g.start(0);
+    g.hurt(10.0, (0.0, 0.0));
+    assert!(g.rumble().0 > 0.0);
+    g.update(FRAME, &Input { pause: 1, ..Default::default() });
+    let lean = |g: &mut Game, x: f32, y: f32| {
+        g.update(FRAME, &Input { move_x: x, move_y: y, ..Default::default() });
+        g.update(FRAME, &Input::default());
+        g.draw();
+    };
+    for _ in 0..12 {
+        lean(&mut g, -1.0, 0.0);
+    }
+    lean(&mut g, 0.0, 1.0);
+    lean(&mut g, -1.0, 0.0);
+    lean(&mut g, 0.0, 1.0);
+    lean(&mut g, -1.0, 0.0);
+    assert_eq!((g.save.hush, g.save.calm, g.save.numb, g.synth.level), (10, 1, true, 0.0));
+    assert_eq!(g.rumble(), (0.0, 0.0));
+    lean(&mut g, 0.0, 1.0);
+    lean(&mut g, 1.0, 0.0);
+    assert_eq!(g.save.hush, 9);
+    assert!(g.paused && g.scene == Scene::Play);
+    assert_eq!(Save::from_bytes(&g.save.to_bytes()), Some(g.save));
+}
+
+#[test]
+fn the_first_hole_teaches_the_leap_cheaply() {
+    let mut g = Game::new(None);
+    g.start(0);
+    (g.p.x, g.p.y) = at((27, 4));
+    g.firm = g.position();
+    assert!(g.brink());
+    for _ in 0..40 {
+        g.update(FRAME, &Input { move_y: 1.0, ..Default::default() });
+        g.draw();
+    }
+    assert!(g.p.light < FULL && g.p.light > FULL - 11.0 && g.brink());
+    idle(&mut g, 40);
+    let mut leapt = false;
+    for _ in 0..80 {
+        let dash = !leapt && g.p.y > 5.4 * TILE + TOP;
+        leapt |= dash;
+        g.update(FRAME, &Input { move_y: 1.0, dash: dash as u32, ..Default::default() });
+    }
+    assert!(g.p.y > 9.0 * TILE + TOP && !g.brink());
+}
+
+/// How loud each room is when played briskly: `cargo test din -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn din() {
+    let mut g = Game::new(None);
+    g.start(0);
+    g.immortal = true;
+    for room in 0..ALL.len() - 1 {
+        let ear = g.ear;
+        let before = g.tape.len();
+        solve(&mut g).unwrap();
+        let was = (g.ear - ear) / 0.3 + ear;
+        println!("room {room}: {:.0} s, heard as {:.2}, ear {:.2}", (g.tape.len() - before) as f32 * FRAME, was, g.ear);
+    }
+}
+
+/// Does a save from a real machine still load? `SAVE=path cargo test real_save -- --ignored`
+#[test]
+#[ignore]
+fn real_save() {
+    let b = std::fs::read(std::env::var("SAVE").expect("SAVE=path")).unwrap();
+    let s = Save::from_bytes(&b).expect("loads");
+    println!("lives {}, wins {}, endings {:04b}, past selves {}, run {}", s.lives, s.wins, s.seen, s.recent.len(), s.run.is_some());
+    assert_eq!(Save::from_bytes(&s.to_bytes()), Some(s));
 }

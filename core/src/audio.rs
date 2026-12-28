@@ -24,6 +24,9 @@ pub enum Sfx {
     Strike,
     Catch,
     Breath,
+    Heart,
+    /// One note of what she hums, 0 to 3.
+    Hum(u8),
 }
 
 struct Voice {
@@ -44,14 +47,11 @@ pub struct Synth {
     head: usize,
     clock: f32,
     next_note: f32,
-    beat: f32,
     rng: u32,
     low: f32,
     /// 0 calm to 1 hunted; set by the game, followed smoothly.
     pub danger: f32,
     danger_now: f32,
-    /// Player light, 0 to 1. A low light brings a heartbeat.
-    pub light: f32,
     pub level: f32,
 }
 
@@ -71,12 +71,10 @@ impl Synth {
             head: 0,
             clock: 0.0,
             next_note: 2.0,
-            beat: 0.0,
             rng: 0x1234_5677,
             low: 0.0,
             danger: 0.0,
             danger_now: 0.0,
-            light: 1.0,
             level: 1.0,
         }
     }
@@ -160,6 +158,13 @@ impl Synth {
                 self.voice(70.0, 0.7, 0.34, 1.7, 0.97, p);
                 self.voice(46.2, 0.9, 0.2, 1.9, 0.0, p);
             }
+            Sfx::Heart => self.voice(62.0, 0.2, 0.6, 0.3, 0.0, p),
+            Sfx::Hum(n) => {
+                let f = [164.8, 196.0, 174.6, 146.8][n as usize % 4];
+                self.voice(f, 0.985, 0.1, 1.9, 0.02, p);
+                self.voice(f * 1.006, 0.985, 0.08, 1.9, 0.0, p);
+                self.voice(f * 0.5, 0.99, 0.09, 2.1, 0.0, p);
+            }
             Sfx::Bell => {
                 self.voice(110.0, 1.0, 0.4, 4.0, 0.0, p);
                 self.voice(277.0, 1.0, 0.14, 3.0, 0.0, p);
@@ -185,11 +190,6 @@ impl Synth {
                 self.voice(f, 1.0, 0.085, 2.6, 0.0, pan);
                 self.voice(f * 2.0, 1.0, 0.025, 1.6, 0.0, pan);
                 self.next_note = (0.9 + self.random() * 3.4) * (1.0 - danger * 0.65);
-            }
-            self.beat -= DT;
-            if self.light < 0.35 && self.beat <= 0.0 {
-                self.voice(62.0, 0.2, 0.6, 0.3, 0.0, 0.0);
-                self.beat = 0.45 + self.light * 1.6;
             }
 
             let swell = 0.75 + 0.25 * sine(libm::modff(self.clock * 0.07).0);

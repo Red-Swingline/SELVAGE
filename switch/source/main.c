@@ -102,11 +102,39 @@ static void feed(SDL_AudioDeviceID dev, Game *game) {
     SDL_QueueAudio(dev, buf, (QUEUED - have) * 4);
 }
 
+// One pair of motors for the handheld rails, joined Joy-Cons and a Pro pad.
+static HidVibrationDeviceHandle motors[3][2];
+static int motors_ok[3];
+
+static void find_motors(void) {
+    static const HidNpadIdType id[3] = {HidNpadIdType_Handheld, HidNpadIdType_No1, HidNpadIdType_No1};
+    static const HidNpadStyleTag style[3] = {HidNpadStyleTag_NpadHandheld, HidNpadStyleTag_NpadJoyDual, HidNpadStyleTag_NpadFullKey};
+    for (int i = 0; i < 3; i++)
+        motors_ok[i] = R_SUCCEEDED(hidInitializeVibrationDevices(motors[i], 2, id[i], style[i]));
+}
+
+static void shake(const PadState *pad, float slow, float fast) {
+    static float was_slow, was_fast;
+    static int was = -1;
+    uint32_t style = padGetStyleSet(pad);
+    int now = padIsHandheld(pad) ? 0 : style & HidNpadStyleTag_NpadJoyDual ? 1 : style & HidNpadStyleTag_NpadFullKey ? 2 : -1;
+    if (slow < 0.02f) slow = 0;
+    if (fast < 0.02f) fast = 0;
+    if (now == was && slow == was_slow && fast == was_fast) return;
+    // Low, felt more than heard. Never at full strength.
+    HidVibrationValue v = {.amp_low = slow * 0.7f, .freq_low = 80.0f, .amp_high = fast * 0.5f, .freq_high = 200.0f};
+    HidVibrationValue off = {.freq_low = 160.0f, .freq_high = 320.0f};
+    if (was >= 0 && was != now && motors_ok[was]) hidSendVibrationValues(motors[was], (HidVibrationValue[]){off, off}, 2);
+    if (now >= 0 && motors_ok[now]) hidSendVibrationValues(motors[now], (HidVibrationValue[]){v, v}, 2);
+    was = now; was_slow = slow; was_fast = fast;
+}
+
 int main(int argc, char **argv) {
     (void)argc; (void)argv;
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     PadState pad;
     padInitializeDefault(&pad);
+    find_motors();
 
     if (SDL_Init(SDL_INIT_VIDEO) != 0) return fail("SDL_Init");
     // Always draw at 1080p: native when docked, and smoother edges when the
@@ -164,6 +192,9 @@ int main(int argc, char **argv) {
         GameFrame frame;
         game_update(game, dt, &in);
         if (game_quit(game)) running = 0;
+        float slow, fast;
+        game_rumble(game, &slow, &fast);
+        shake(&pad, running ? slow : 0, running ? fast : 0);
         game_save(game, write_save);
         if (dev) feed(dev, game);
         game_draw(game, &frame);

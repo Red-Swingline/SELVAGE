@@ -17,11 +17,11 @@ mod tests;
 
 use alloc::{vec, vec::Vec};
 use audio::{Sfx, Synth};
-use foes::{Bite, First, Hand, Hunt, Jaw, Maw, Mimic, Mood, Moth, Needle, Scar, Shear, Shot, Snip, Stalker, Twin, JAW, MAW_HP, SCAR};
+use foes::{Bite, First, Hand, Hunt, Jaw, Maw, Mimic, Mood, Moth, Needle, Scar, Shade, Shear, Shot, Snip, Stalker, Twin, JAW, MAW_HP, SCAR};
 use gfx::{Color, Frame};
 use grid::Grid;
 use libm::{atan2f, cosf, expf, sinf, sqrtf};
-use life::{Life, Save, DASHED, PULSED};
+use life::{Life, Run, Save, DASHED, PULSED};
 use rooms::{at, Law, COLS, PLAIN, ROWS, TILE, TOP};
 
 pub const WIDTH: f32 = 1280.0;
@@ -50,6 +50,17 @@ const KNIT: f32 = 6.0;
 const HUSK: f32 = 9.0;
 pub const MEND_AT: (f32, f32) = (330.0, 560.0);
 pub const CUT_AT: (f32, f32) = (950.0, 560.0);
+/// Where a life put down is waiting.
+pub const ON_AT: (f32, f32) = (640.0, 462.0);
+/// How long everything stops when you fall, so you can see what did it.
+const HALT: f32 = 0.55;
+/// Below this she can hardly hear you; above the other she knows where you are.
+const QUIET: f32 = 0.3;
+const LOUD: f32 = 0.65;
+/// The first room she can reach.
+const REACHES: usize = 11;
+/// How long a scrap can be read.
+const READ: f32 = 9.0;
 const FULL: f32 = 100.0;
 /// How much of the thread each fall costs. The last one ends the life.
 const QUARTER: f32 = 25.0;
@@ -185,9 +196,39 @@ pub struct Game {
     p: Player,
     /// The most light this life can still hold.
     cap: f32,
+    /// Spools carried: each takes the next fall for you.
+    spare: u32,
+    /// Spools used up in this life, one bit a room.
+    taken: u32,
+    spool: Option<(f32, f32)>,
     /// Seconds left of watching the lost piece drop.
     lost: f32,
     room: usize,
+    /// Which layout of the room this is; see `rooms::lay`.
+    place: usize,
+    /// Two of you have stood here together.
+    unlaced: bool,
+    /// Which seats of the nook are taken, and for how long both have been.
+    sat: [bool; 2],
+    together: f32,
+    /// The scrap being read, and for how long.
+    reading: Option<(usize, f32)>,
+    /// What brought you down.
+    killer: Option<(f32, f32)>,
+    /// Noise made in this room, and how loud you have been lately, 0 to 1.
+    din: f32,
+    ear: f32,
+    /// Where she feels for you, and where you were last heard.
+    her: (f32, f32),
+    heard: (f32, f32),
+    hum: f32,
+    /// Seconds to the next heartbeat.
+    beat: f32,
+    /// How hard the controller shakes: slow, and fast.
+    thud: (f32, f32),
+    /// The setting under the cursor, and whether the stick is still leaning.
+    row: usize,
+    leaning: bool,
     life: Life,
     flags: u8,
     ticks: u32,
@@ -224,6 +265,9 @@ pub struct Game {
     balk: f32,
     shots: Vec<Shot>,
     first: Option<First>,
+    /// Where the First has just been, and what it left there.
+    wake: Vec<(f32, f32, bool)>,
+    shades: Vec<Shade>,
     door: f32,
     pressed: bool,
     shake: f32,
@@ -312,8 +356,26 @@ impl Game {
                 dazed: 0.0,
             },
             cap: FULL,
+            spare: 0,
+            taken: 0,
+            spool: None,
             lost: 0.0,
             room: 0,
+            place: 0,
+            unlaced: false,
+            sat: [false; 2],
+            together: 0.0,
+            reading: None,
+            killer: None,
+            din: 0.0,
+            ear: 0.45,
+            her: (0.0, 0.0),
+            heard: (0.0, 0.0),
+            hum: 0.0,
+            beat: 0.0,
+            thud: (0.0, 0.0),
+            row: 0,
+            leaning: false,
             life: Life::default(),
             flags: 0,
             ticks: 0,
@@ -346,6 +408,8 @@ impl Game {
             balk: 0.0,
             shots: Vec::new(),
             first: None,
+            wake: Vec::new(),
+            shades: Vec::new(),
             door: 0.0,
             pressed: false,
             shake: 0.0,
@@ -409,6 +473,15 @@ impl Game {
         self.p.dazed = 0.0;
         self.shots.clear();
         self.first = None;
+        self.wake.clear();
+        self.shades.clear();
+        self.spool = None;
+        self.unlaced = false;
+        self.sat = [false; 2];
+        self.together = 0.0;
+        self.reading = None;
+        self.killer = None;
+        self.hum = 5.0;
         self.lit.fill(0.0);
         self.door = 0.0;
         self.pressed = false;
@@ -421,23 +494,82 @@ impl Game {
         self.scene = Scene::Title;
         self.clear_room();
         self.solid.fill(false);
-        (self.p.x, self.p.y) = (WIDTH / 2.0, 560.0);
+        // Start clear of whatever is waiting to be picked up.
+        (self.p.x, self.p.y) = (WIDTH / 2.0, if self.save.run.is_some() { 610.0 } else { 560.0 });
         (self.p.vx, self.p.vy) = (0.0, 0.0);
         self.p.light = FULL;
         self.trail.fill((self.p.x, self.p.y));
     }
 
-    /// Begin a life from the beginning. `room` is for development only.
+    /// Begin a life from the beginning. Other rooms are for development only;
+    /// past the last one come the rooms that can be woven another way.
     pub fn start(&mut self, room: usize) {
         self.scene = Scene::Play;
-        self.life = Life::default();
+        let place = room.min(rooms::LAYOUTS - 1);
+        let mut woven = rooms::weave(self.save.lives);
+        let room = if place < rooms::ALL.len() { place } else { rooms::OTHERS[place - rooms::ALL.len()].0 };
+        if room > 0 {
+            woven = if place == room { 0 } else { 1 << room };
+        }
+        self.life = Life { rooms: Vec::new(), woven };
         self.cap = FULL;
+        self.spare = 0;
+        self.taken = 0;
+        self.din = 0.0;
+        self.ear = 0.45;
         self.lost = 0.0;
         // A cutter starts with less, and takes the rest.
         self.p.light = if self.cut { 80.0 } else { FULL };
         self.p.safe = 0.0;
         self.synth.play(Sfx::Bell, 0.0);
-        self.enter(room.min(rooms::ALL.len() - 1));
+        self.enter(room);
+        self.keep(self.p.light);
+    }
+
+    /// Put this life down at the door of this room.
+    fn keep(&mut self, light: f32) {
+        let mut life = self.life.clone();
+        life.rooms.truncate(self.room);
+        // Rooms skipped in development still have to be counted.
+        life.rooms.resize(self.room, Vec::new());
+        let (room, spare) = (self.room as u8, self.spare as u8);
+        self.save.run = Some(Run { cut: self.cut, room, spare, cap: self.cap, light, ear: self.ear, taken: self.taken, life });
+        self.save_dirty = true;
+    }
+
+    /// Pick a life up where it was put down.
+    fn resume(&mut self) {
+        let Some(run) = self.save.run.clone() else { return };
+        self.scene = Scene::Play;
+        (self.cut, self.cap, self.spare) = (run.cut, run.cap, run.spare as u32);
+        (self.taken, self.ear, self.din) = (run.taken, run.ear, 0.0);
+        self.life = run.life;
+        self.lost = 0.0;
+        self.synth.play(Sfx::Bell, 0.0);
+        self.enter(run.room as usize);
+        self.p.light = run.light.clamp(1.0, self.cap);
+        self.p.safe = 1.0;
+    }
+
+    /// She makes up her mind about you, one room at a time.
+    fn listen(&mut self) {
+        let def = rooms::lay(self.place);
+        // What the room itself made you shout is not held against you.
+        let asked = def.knots.len() + def.irons.len() + def.law.husk.is_some() as usize + if def.law.maw { MAW_HP as usize } else { 0 };
+        // Noise a second, so that being slow is not the same as being loud:
+        // plain running is hardly heard, a needless shout every five is.
+        let rate = (self.din - asked as f32).max(0.0) / self.room_time.max(4.0);
+        let was = ((rate - 0.06) / 0.4).clamp(0.0, 1.0);
+        self.ear += (was - self.ear) * 0.3;
+        self.din = 0.0;
+    }
+
+    fn loud(&self) -> bool {
+        self.room >= REACHES && self.ear > LOUD
+    }
+
+    fn quiet(&self) -> bool {
+        self.room >= REACHES && self.ear < QUIET
     }
 
     /// Get up in the same room, with a shorter thread.
@@ -445,17 +577,19 @@ impl Game {
         self.scene = Scene::Play;
         // The attempt that failed is an echo now, not part of this life.
         self.life.rooms.pop();
+        self.listen();
         self.enter(self.room);
         self.p.light = self.cap;
         self.p.safe = 1.0;
-        self.lost = 1.8;
+        self.keep(self.cap);
         self.synth.play(Sfx::Bell, 0.0);
     }
 
     fn enter(&mut self, room: usize) {
         self.clear_room();
         self.room = room;
-        let def = &rooms::ALL[room];
+        self.place = rooms::place(room, self.life.woven);
+        let def = rooms::lay(self.place);
         for row in 0..ROWS {
             for col in 0..COLS {
                 self.solid[row * COLS + col] = rooms::is_wall(def, col, row);
@@ -469,6 +603,10 @@ impl Game {
         self.trail.fill((self.p.x, self.p.y));
         self.life.rooms.push(Vec::new());
         self.flags = 0;
+        (self.her, self.heard) = (at(def.spawn), at(def.spawn));
+        // What has been read stays open.
+        self.unlaced = def.nook.as_ref().is_some_and(|n| self.save.scraps >> n.scrap & 1 == 1);
+        self.spool = def.spool.filter(|_| self.taken >> room & 1 == 0).map(at);
 
         for &m in def.motes {
             let (x, y) = at(m);
@@ -518,7 +656,9 @@ impl Game {
         }
         // Only the last to come this way. A crowd is no company.
         for (life, l) in self.save.recent.iter().enumerate().rev() {
-            if let Some(s) = l.rooms.get(room).and_then(|r| r.first()) {
+            // Whoever walked it when it was woven otherwise is not here.
+            let same = rooms::place(room, l.woven) == self.place;
+            if let Some(s) = l.rooms.get(room).and_then(|r| r.first()).filter(|_| same) {
                 self.echoes.push(Echo { life, x: s.x as f32, y: s.y as f32, at: 0, dash: 0.0, gone: false });
                 break;
             }
@@ -530,18 +670,56 @@ impl Game {
             self.first = Some(First::new(x, y, moves));
             self.echoes.clear();
         }
+        if self.quiet() {
+            // Nothing much is awake to meet you.
+            if self.snips.pop().is_none() {
+                self.moths.pop();
+            }
+        }
+        if self.loud() && def.law.tide == 0.0 && def.law.mirror.is_none() {
+            if let Some((x, y)) = self.ambush(def) {
+                self.snips.push(Snip { x, y, home: (x, y), goal: (x, y), angle: 3.14, alert: 0.0, wait: 1.0, chop: 0.0, stun: 0.0, lunge: -1.0, dead: false });
+            }
+        }
     }
 
-    fn die(&mut self) {
+    /// Somewhere to wait: near the way out, never on top of it or of you.
+    fn ambush(&self, def: &rooms::Room) -> Option<(f32, f32)> {
+        let (exit, spawn) = (at(def.exit?), at(def.spawn));
+        let mut best = None;
+        let mut least = f32::MAX;
+        for i in 0..COLS * ROWS {
+            let (x, y) = at(((i % COLS) as u8, (i / COLS) as u8));
+            let far = length(x - exit.0, y - exit.1);
+            let r = HALF;
+            let bare = [(-r, -r), (r, -r), (-r, r), (r, r)].iter().any(|d| self.hole(x + d.0, y + d.1));
+            if far > 130.0 && far < least && length(x - spawn.0, y - spawn.1) > 400.0 && !bare && !self.box_blocked(x, y, r) {
+                (best, least) = (Some((x, y)), far);
+            }
+        }
+        best
+    }
+
+    fn die(&mut self, by: (f32, f32)) {
         self.scene = Scene::Dying(0.0);
+        self.killer = Some(by);
+        self.thud = (1.0, 0.8);
         self.life.record(self.p.x, self.p.y, self.flags);
-        self.cap -= QUARTER;
+        if self.spare > 0 {
+            // The spool goes instead of you.
+            self.spare -= 1;
+        } else {
+            self.cap -= QUARTER;
+            self.lost = 1.8 + 1.5;
+        }
         let life = if self.cap > 0.0 {
             // Only a fall: whoever fell stays behind in this room alone.
             let mut rooms = vec![Vec::new(); self.room];
             rooms.push(self.life.rooms.last().cloned().unwrap_or_default());
-            Life { rooms }
+            self.keep(self.cap);
+            Life { rooms, woven: self.life.woven }
         } else {
+            self.save.run = None;
             let life = core::mem::take(&mut self.life);
             if self.save.first.is_none() {
                 self.save.first = Some(life.clone());
@@ -550,9 +728,8 @@ impl Game {
             life
         };
         if self.save.recent.len() >= life::MAX_RECENT {
+            // Echo indices are not used again before the room is remade.
             self.save.recent.remove(0);
-            // Echo indices refer to `recent`; they fade with the room.
-            self.echoes.clear();
         }
         self.save.recent.push(life);
         self.save_dirty = true;
@@ -571,6 +748,7 @@ impl Game {
         self.save.wins += 1;
         self.save.lives += 1;
         self.save.recent.clear();
+        self.save.run = None;
         self.echoes.clear();
         if !mend {
             // The next First is whoever got this far.
@@ -610,6 +788,12 @@ impl Game {
 
     /// Everything in the dark within `reach` turns to listen.
     fn noise(&mut self, x: f32, y: f32, reach: f32) {
+        if self.scene == Scene::Play {
+            // One shout is worth thirty steps.
+            self.din += (reach / 760.0) * (reach / 760.0);
+            self.heard = (x, y);
+        }
+        let reach = reach * if self.loud() { 1.15 } else if self.quiet() { 0.88 } else { 1.0 };
         let mut heard = false;
         for s in &mut self.snips {
             if length(s.x - x, s.y - y) < reach {
@@ -657,13 +841,14 @@ impl Game {
         self.p.safe = 1.0;
         self.p.stretch_v -= 12.0;
         self.shake = self.shake.max(12.0);
+        self.thud = (0.8, 0.6);
         let (away, _) = toward(from, (self.p.x, self.p.y));
         (self.p.vx, self.p.vy) = (away.0 * 620.0, away.1 * 620.0);
         self.burst(self.p.x, self.p.y, 26, 480.0, draw::CORAL);
         self.synth.play(Sfx::Hurt, pan(self.p.x));
         if self.p.light <= 0.0 {
             self.p.light = 0.0;
-            self.die();
+            self.die(from);
         }
     }
 
@@ -680,11 +865,12 @@ impl Game {
         }
         let (col, row) = (col as usize, row as usize);
         self.solid[row * COLS + col]
+            || (self.scene != Scene::Title && !self.unlaced && rooms::lay(self.place).nook.as_ref().is_some_and(|n| n.lace(col, row)))
             || (self.door_shut() && self.room_door().is_some_and(|d| rooms::inside(d, col, row)))
     }
 
     fn room_door(&self) -> Option<(u8, u8, u8, u8)> {
-        if self.scene == Scene::Title { None } else { rooms::ALL[self.room].door }
+        if self.scene == Scene::Title { None } else { rooms::lay(self.place).door }
     }
 
     fn box_blocked(&self, x: f32, y: f32, h: f32) -> bool {
@@ -708,7 +894,7 @@ impl Game {
     }
 
     fn law(&self) -> Law {
-        if self.scene == Scene::Title { PLAIN } else { rooms::ALL[self.room].law }
+        if self.scene == Scene::Title { PLAIN } else { rooms::lay(self.place).law }
     }
 
     /// Is there nothing here to stand on?
@@ -760,7 +946,11 @@ impl Game {
         let (col, row) = ((x / TILE).clamp(0.0, 39.0) as usize, ((y - TOP) / TILE).clamp(0.0, 21.0) as usize);
         // The First gives off its own cold light.
         let cold = self.first.as_ref().map_or(0.0, |f| 0.7 * (1.0 - length(x - f.x, y - f.y) / 200.0));
-        near.max(self.lit[row * COLS + col]).max(cold).min(1.0)
+        let shown = match (self.scene, self.killer) {
+            (Scene::Dying(_), Some(k)) => 1.6 * (1.0 - length(x - k.0, y - k.1) / 170.0),
+            _ => 0.0,
+        };
+        near.max(self.lit[row * COLS + col]).max(cold).max(shown).min(1.0)
     }
 
     // ---- time ----
@@ -776,6 +966,7 @@ impl Game {
         if hit[2] {
             self.paused = !self.paused;
         } else if self.paused {
+            self.tune(input);
             if hit[0] {
                 self.paused = false;
             } else if hit[1] {
@@ -783,13 +974,16 @@ impl Game {
                 if self.scene == Scene::Title {
                     self.quit = true;
                 } else {
+                    if self.scene == Scene::Play {
+                        self.keep(self.p.light.max(1.0));
+                    }
                     self.to_title();
                 }
             }
         } else {
             self.act(hit[0], hit[1], input);
         }
-        self.synth.level = if self.paused { 0.35 } else { 1.0 };
+        self.synth.level = if self.paused { 0.35 } else { 1.0 } * (1.0 - self.save.hush.min(10) as f32 / 10.0);
         if self.paused {
             return;
         }
@@ -813,6 +1007,38 @@ impl Game {
         }
     }
 
+    /// The settings, while held: up and down to choose, left and right to change.
+    fn tune(&mut self, input: &Input) {
+        let (x, y) = (input.move_x, input.move_y);
+        let leaning = x.abs().max(y.abs()) > 0.5;
+        if leaning && !self.leaning {
+            if y.abs() > x.abs() {
+                self.row = (self.row + if y > 0.0 { 1 } else { 2 }) % 3;
+            } else {
+                // Saved as what is taken away, so right means less of that.
+                let turn = |v: u8, most: u8| if x > 0.0 { v.saturating_sub(1) } else { (v + 1).min(most) };
+                match self.row {
+                    0 => self.save.hush = turn(self.save.hush, 10),
+                    1 => self.save.calm = turn(self.save.calm, 4),
+                    _ => {
+                        self.save.numb = !self.save.numb;
+                        self.thud = (0.7, 0.5);
+                    }
+                }
+                self.save_dirty = true;
+            }
+            self.synth.play(Sfx::Plate, 0.0);
+        }
+        self.leaning = leaning;
+        self.thud = (self.thud.0 * 0.85, self.thud.1 * 0.85);
+    }
+
+    /// How hard the controller should shake now, 0 to 1: the slow motor and the
+    /// fast one.
+    pub fn rumble(&self) -> (f32, f32) {
+        if self.save.numb { (0.0, 0.0) } else { (self.thud.0.clamp(0.0, 1.0), self.thud.1.clamp(0.0, 1.0)) }
+    }
+
     fn act(&mut self, dash: bool, pulse: bool, input: &Input) {
         match self.scene {
             Scene::Ending { t, .. } if dash && t > 8.0 => return self.to_title(),
@@ -832,6 +1058,7 @@ impl Game {
             self.p.still = 0.0;
             self.flags |= DASHED;
             self.shake = self.shake.max(3.0);
+            self.thud.1 = self.thud.1.max(0.25);
             self.synth.play(Sfx::Dash, pan(x));
             self.noise(x, y, 300.0);
             self.turn_hands();
@@ -856,6 +1083,7 @@ impl Game {
             self.p.stretch_v -= 8.0;
             self.flags |= PULSED;
             self.shake = self.shake.max(5.0);
+            self.thud = (self.thud.0.max(0.45), self.thud.1.max(0.2));
             self.wave(x, y, 1.15, Voice::Own);
             self.burst(x, y, 26, 420.0, draw::GOLD);
             self.synth.play(Sfx::Pulse, pan(x));
@@ -944,6 +1172,8 @@ impl Game {
                     self.maw = None;
                     self.scars.clear();
                     self.motes.push(Mote { x: mx, y: my, light: 40.0 });
+                    // They were wound with what they cut off you.
+                    self.spool = (self.taken >> self.room & 1 == 0).then_some((mx, my));
                     self.burst(mx, my, 120, 900.0, draw::WHITE);
                     self.wave(mx, my, 1.6, Voice::Own);
                     self.shake = 24.0;
@@ -954,7 +1184,7 @@ impl Game {
         }
         if self.law().order && self.knots.iter().skip(1).any(|k| near(k.0, k.1, 135.0)) && !near(self.knots[0].0, self.knots[0].1, 135.0) {
             // Out of turn. Every knot pulls tight again.
-            self.knots = rooms::ALL[self.room].knots.iter().map(|&k| at(k)).collect();
+            self.knots = rooms::lay(self.place).knots.iter().map(|&k| at(k)).collect();
             self.synth.play(Sfx::Refuse, 0.0);
             self.shake = self.shake.max(9.0);
             for (kx, ky) in self.knots.clone() {
@@ -1001,6 +1231,13 @@ impl Game {
 
     fn step(&mut self, mx: f32, my: f32, sneak: bool) {
         let h = STEP;
+        if let Scene::Dying(t) = &mut self.scene {
+            if *t < HALT {
+                // Everything stops, except what it did to you.
+                *t += h;
+                return;
+            }
+        }
         self.time += h;
         self.room_time += h;
         self.lost -= h;
@@ -1010,9 +1247,9 @@ impl Game {
         match &mut self.scene {
             Scene::Dying(t) => {
                 *t += h;
-                if self.cap > 0.0 && *t > 1.5 {
+                if self.cap > 0.0 && *t > 1.5 + HALT {
                     self.rise();
-                } else if *t > 2.6 {
+                } else if *t > 2.6 + HALT {
                     self.start(0);
                 }
             }
@@ -1020,6 +1257,9 @@ impl Game {
             _ => self.step_player(mx, my, sneak),
         }
         if self.scene == Scene::Title && !self.paused {
+            if self.save.run.is_some() && length(self.p.x - ON_AT.0, self.p.y - ON_AT.1) < 34.0 {
+                return self.resume();
+            }
             for (cut, spot) in [(false, MEND_AT), (true, CUT_AT)] {
                 if length(self.p.x - spot.0, self.p.y - spot.1) < 34.0 {
                     self.cut = cut;
@@ -1049,6 +1289,10 @@ impl Game {
         }
         if self.scene == Scene::Play {
             self.step_room();
+        }
+        if self.scene == Scene::Play {
+            self.step_nook();
+            self.step_her();
         }
         self.step_effects();
     }
@@ -1141,6 +1385,9 @@ impl Game {
     /// The first room is empty so that you can find your hands.
     fn step_lesson(&mut self, moving: bool, sneak: bool) {
         self.learned.1 -= STEP;
+        if self.tried & 16 == 0 && self.p.x > 24.0 * TILE && self.p.y > 9.0 * TILE + TOP {
+            self.tried |= 16;
+        }
         if moving {
             self.practice[sneak as usize] += STEP;
         }
@@ -1154,6 +1401,11 @@ impl Game {
                 self.tried |= 1 << i;
             }
         }
+    }
+
+    /// Standing before the first hole, not yet knowing what to do about it.
+    fn brink(&self) -> bool {
+        self.room == 0 && self.tried & 16 == 0 && self.p.x > 23.5 * TILE && self.p.x < 31.5 * TILE && (3.0 * TILE..9.0 * TILE).contains(&(self.p.y - TOP))
     }
 
     /// Which button to show now, if any are still untried.
@@ -1367,6 +1619,7 @@ impl Game {
         self.mimics = mimics;
 
         let mut drain = 0.0;
+        let mut feeding = me;
         for m in &mut self.moths {
             let (dir, d) = toward((m.x, m.y), me);
             let drawn = !self.p.out && d < 130.0 + 260.0 * self.p.ember;
@@ -1380,6 +1633,7 @@ impl Game {
             m.y += (dir.1 + dir.0 * w) * v * h;
             if drawn && d < 34.0 {
                 drain += 13.0 * h;
+                feeding = (m.x, m.y);
             }
         }
         if drain > 0.0 && !self.immortal {
@@ -1390,7 +1644,7 @@ impl Game {
             }
             if self.p.light <= 0.0 {
                 self.p.light = 0.0;
-                return self.die();
+                return self.die(feeding);
             }
         }
 
@@ -1437,7 +1691,7 @@ impl Game {
                 self.wave(s.x, s.y, 0.3, Voice::Echo);
             } else if length(s.x - me.0, s.y - me.1) < 22.0 && !dashing {
                 s.dead = true;
-                hit = Some((22.0, (s.x - s.vx, s.y - s.vy)));
+                hit = Some((22.0, (s.x - s.vx * 0.05, s.y - s.vy * 0.05)));
             }
             // A needle doesn't care whom it hits.
             for v in &mut self.snips {
@@ -1482,7 +1736,7 @@ impl Game {
                 }
             }
             let near = |p: (u8, u8)| length(at(p).0 - x, at(p).1 - y) < 80.0;
-            let def = &rooms::ALL[self.room];
+            let def = rooms::lay(self.place);
             let (col, row) = ((x / TILE) as usize, ((y - TOP) / TILE) as usize);
             let f = &mut self.fray[(row * COLS + col).min(COLS * ROWS - 1)];
             // The edges of the room hold: where you came in, where you leave.
@@ -1509,7 +1763,7 @@ impl Game {
             }
             if self.p.light <= 0.0 {
                 self.p.light = 0.0;
-                return self.die();
+                return self.die((self.tide().min(x), y));
             }
         }
 
@@ -1539,10 +1793,12 @@ impl Game {
         self.burst(x, y, 30, 300.0, draw::CORAL);
         self.synth.play(Sfx::Hurt, pan(x));
         self.shake = self.shake.max(12.0);
-        self.p.light -= 18.0;
+        self.thud = (0.7, 0.3);
+        // The first hole is only there to be learned from.
+        self.p.light -= if self.room == 0 { 5.0 } else { 18.0 };
         if self.p.light <= 0.0 {
             self.p.light = 0.0;
-            return self.die();
+            return self.die((x, y));
         }
         (self.p.x, self.p.y) = self.firm;
         (self.p.vx, self.p.vy) = (0.0, 0.0);
@@ -1739,6 +1995,12 @@ impl Game {
         let me = (self.p.x, self.p.y);
         let (dir, d) = toward((f.x, f.y), me);
         f.flash *= expf(-6.0 * h);
+        if self.ticks % 4 == 0 {
+            if self.wake.len() >= 150 {
+                self.wake.remove(0);
+            }
+            self.wake.push((f.x, f.y, matches!(f.mood, Mood::Dash(_))));
+        }
         let dashing = self.p.dash_left > -0.03;
         let mut speed = (0.0, 0.0);
         match f.mood {
@@ -1816,6 +2078,8 @@ impl Game {
                         self.wave(f.x, f.y, 1.4, Voice::First);
                         self.synth.play(Sfx::Bell, 0.0);
                         self.p.ember = 0.25;
+                        // Part of it stays behind, as part of you always did.
+                        self.shades.push(Shade { path: core::mem::take(&mut self.wake), t: -1.5 });
                         for spot in [(5, 4), (35, 18)] {
                             let (x, y) = at(spot);
                             self.snips.push(Snip { x, y, home: (x, y), goal: me, angle: 0.0, alert: 6.0, wait: 1.0, chop: 0.0, stun: 0.0, lunge: -1.0, dead: false });
@@ -1855,10 +2119,36 @@ impl Game {
             self.waves.retain(|w| w.voice != Voice::First);
             self.snips.clear();
             self.shots.clear();
+            self.shades.clear();
             self.scene = Scene::Choice;
             self.room_time = 0.0;
         } else {
             self.first = Some(f);
+            self.step_shades(dashing);
+        }
+    }
+
+    /// What the First left behind. Only its rushes cut, and so do yours.
+    fn step_shades(&mut self, dashing: bool) {
+        let me = (self.p.x, self.p.y);
+        let mut struck = None;
+        for (i, s) in self.shades.iter_mut().enumerate() {
+            s.t += STEP;
+            if s.t * 30.0 >= s.path.len() as f32 {
+                s.t = -1.2;
+            }
+            let (x, y, rushing) = s.at();
+            if s.t > 0.0 && length(x - me.0, y - me.1) < 34.0 && (dashing || rushing) {
+                struck = Some((i, x, y));
+            }
+        }
+        if let Some((i, x, y)) = struck {
+            if dashing {
+                self.shades.remove(i);
+                self.fell(x, y);
+            } else {
+                self.hurt(14.0, (x, y));
+            }
         }
     }
 
@@ -1879,7 +2169,24 @@ impl Game {
             self.synth.play(Sfx::Mote, pan(me.0));
         }
 
-        let def = &rooms::ALL[self.room];
+        if let Some((x, y)) = self.spool.filter(|s| length(s.0 - me.0, s.1 - me.1) < 36.0) {
+            self.spool = None;
+            self.taken |= 1 << self.room;
+            if self.cap < FULL {
+                self.cap = (self.cap + QUARTER).min(FULL);
+            } else {
+                self.spare += 1;
+            }
+            self.p.light = (self.p.light + QUARTER).min(self.cap);
+            self.p.flash = 1.0;
+            self.thud = (0.5, 0.5);
+            self.burst(x, y, 60, 520.0, draw::GOLD);
+            self.wave(x, y, 1.0, Voice::Own);
+            self.synth.play(Sfx::Seam, pan(x));
+            self.synth.play(Sfx::Bell, pan(x));
+        }
+
+        let def = rooms::lay(self.place);
         let pressed = match (def.law.mirror, def.plate) {
             (Some(seat), _) => Some((self.twin.as_ref().is_some_and(|t| t.seated), seat)),
             (_, Some(p)) => Some((self.held_down(p) && def.law.husk.is_none_or(|q| self.held_down(q)), p)),
@@ -1925,8 +2232,80 @@ impl Game {
             } else if here {
                 self.p.light = (self.p.light + 8.0).min(self.cap);
                 self.synth.play(Sfx::Seam, 0.0);
+                self.listen();
                 self.enter(self.room + 1);
+                self.keep(self.p.light);
             }
+        }
+    }
+
+    /// The corner that takes two of you, and what is kept in it.
+    fn step_nook(&mut self) {
+        let Some(nook) = &rooms::lay(self.place).nook else { return };
+        let me = (self.p.x, self.p.y);
+        let on = |seat: (u8, u8), p: (f32, f32)| length(at(seat).0 - p.0, at(seat).1 - p.1) < 40.0;
+        if !self.unlaced {
+            let sat = nook.seats.map(|s| on(s, me) || self.echoes.iter().any(|e| !e.gone && on(s, (e.x, e.y))));
+            for i in 0..2 {
+                if sat[i] && !self.sat[i] {
+                    // The empty one answers.
+                    let (x, y) = at(nook.seats[1 - i]);
+                    self.wave(x, y, 0.45, Voice::Echo);
+                    self.synth.play(Sfx::Plate, pan(at(nook.seats[i]).0));
+                }
+            }
+            self.sat = sat;
+            self.together = if sat == [true; 2] { self.together + STEP } else { 0.0 };
+            if self.together > 0.25 {
+                self.unlaced = true;
+                let (x, y) = at(nook.heart());
+                self.wave(x, y, 1.2, Voice::Echo);
+                self.burst(x, y, 50, 420.0, draw::ECHO);
+                self.synth.play(Sfx::Seam, pan(x));
+                self.synth.play(Sfx::Bell, pan(x));
+                self.thud = (0.6, 0.2);
+            }
+        }
+        if on(nook.heart(), me) {
+            if self.reading.is_none_or(|r| r.0 != nook.scrap || r.1 > READ - 1.0) {
+                self.reading = Some((nook.scrap, 0.0));
+                self.synth.play(Sfx::Hum(3), 0.0);
+                if self.save.scraps >> nook.scrap & 1 == 0 {
+                    self.save.scraps |= 1 << nook.scrap;
+                    self.save_dirty = true;
+                }
+            }
+            // Nothing can reach you in here, and your light keeps.
+            self.p.safe = self.p.safe.max(0.05);
+            self.p.still = 0.0;
+        }
+        if let Some((_, t)) = &mut self.reading {
+            *t += STEP;
+            if *t > READ {
+                self.reading = None;
+            }
+        }
+    }
+
+    /// When you have been loud she feels for you through the cloth, humming.
+    fn step_her(&mut self) {
+        let k = ease(0.7);
+        self.her = (self.her.0 + (self.heard.0 - self.her.0) * k, self.her.1 + (self.heard.1 - self.her.1) * k);
+        if !self.loud() {
+            return;
+        }
+        let before = self.hum;
+        self.hum -= STEP;
+        // Four notes, a second apart, then a long wait.
+        for n in 0..4 {
+            let due = 3.6 - n as f32 * 1.2;
+            if before > due && self.hum <= due {
+                self.synth.play(Sfx::Hum(n), pan(self.her.0));
+                self.thud.0 = self.thud.0.max(0.25);
+            }
+        }
+        if self.hum <= 0.0 {
+            self.hum = 13.0;
         }
     }
 
@@ -1987,10 +2366,19 @@ impl Game {
             + if self.maw.is_some() { 0.9 } else { 0.0 }
             + if self.first.is_some() { 0.8 } else { 0.0 };
         self.synth.danger = hunted.min(1.0);
-        self.synth.light = if self.p.out {
+        let light = if self.p.out {
             // The heart does the counting.
             (0.3 - self.p.dread * 0.022).max(0.0)
         } else if self.scene == Scene::Play { self.p.light / FULL } else { 1.0 };
+        // A low light brings a heartbeat, in the ears and in the hands.
+        self.beat -= h;
+        if light < 0.35 && self.beat <= 0.0 {
+            self.beat = 0.45 + light * 1.6;
+            self.synth.play(Sfx::Heart, 0.0);
+            self.thud.0 = self.thud.0.max(0.75 - light);
+        }
+        let still = expf(-9.0 * h);
+        self.thud = (self.thud.0 * still, self.thud.1 * still);
 
         // Whatever moves tugs on the cloth; the way out pulls.
         let mut tugs: Vec<(f32, f32, f32, f32)> = Vec::new(); // x, y, reach, force
@@ -2012,9 +2400,13 @@ impl Game {
         tugs.extend(self.echoes.iter().filter(|e| !e.gone).map(|e| (e.x, e.y, 90.0, 1300.0)));
         tugs.extend(self.mimics.iter().map(|m| (m.x, m.y, 90.0, 1300.0)));
         tugs.extend(self.moths.iter().map(|m| (m.x, m.y, 70.0, -900.0)));
+        if self.loud() && self.scene == Scene::Play {
+            tugs.push((self.her.0, self.her.1, 260.0, -2600.0 - 1700.0 * sinf(self.time * 1.3)));
+        }
+        tugs.extend(self.shades.iter().filter(|s| s.t > 0.0).map(|s| (s.at().0, s.at().1, 90.0, 1300.0)));
         tugs.extend(self.first.iter().map(|f| (f.x, f.y, 170.0, 3600.0)));
         if self.scene == Scene::Play {
-            if let Some(e) = rooms::ALL[self.room].exit {
+            if let Some(e) = rooms::lay(self.place).exit {
                 let (x, y) = at(e);
                 tugs.push((x, y, 150.0, -1500.0 - 500.0 * sinf(self.time * 2.2)));
             }

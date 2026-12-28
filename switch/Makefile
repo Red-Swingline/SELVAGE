@@ -19,7 +19,7 @@ $(OUT).elf: build/main.o $(LIBGAME)
 	$(CXX) -specs=$(DEVKITPRO)/libnx/switch.specs $(ARCH) -Wl,--gc-sections $^ $(LIBS) -o $@
 
 $(OUT).nacp: Makefile
-	nacptool --create "SELVAGE" "Homebrew" "0.4.1" $@
+	nacptool --create "SELVAGE" "Homebrew" "0.5.0" $@
 
 $(OUT).nro: $(OUT).elf $(OUT).nacp icon.jpg
 	elf2nro $< $@ --icon=icon.jpg --nacp=$(OUT).nacp

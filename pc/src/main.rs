@@ -142,7 +142,7 @@ fn shots(canvas: &mut WindowCanvas, dir: &str) -> Result<(), String> {
     }
     run(&mut game, 1, Input { device: game_core::SWITCH, pause: 1, ..Default::default() });
     snap(&mut game, "held")?;
-    for room in 0..game_core::rooms::ALL.len() {
+    for room in 0..game_core::rooms::LAYOUTS {
         let mut game = Game::new(None);
         game.start(room);
         run(&mut game, 45, go);
@@ -178,6 +178,59 @@ fn shots(canvas: &mut WindowCanvas, dir: &str) -> Result<(), String> {
         }
         snap(&mut game, &format!("first{device}4"))?;
     }
+    // The first hole, and the prompt before it.
+    let mut game = Game::new(None);
+    game.start(0);
+    for (x, y, frames) in [(0.0, 1.0, 118), (1.0, 0.0, 95), (0.0, -1.0, 118), (1.0, 0.0, 66), (0.0, 1.0, 9)] {
+        run(&mut game, frames, Input { move_x: x, move_y: y, ..Default::default() });
+    }
+    snap(&mut game, "hole")?;
+    // Two of you at a laced corner, then what is in it.
+    let there = |x: f32, y: f32| Sample { x: (x * 32.0) as i16, y: (y * 32.0 + 8.0) as i16, flags: 0 };
+    for cut in [false, true] {
+        let mut game = Game::new(None);
+        game.cut = cut;
+        let mut rooms = vec![Vec::new(); 12];
+        rooms.push(vec![there(8.0, 4.0); 900]);
+        game.save.recent.push(Life { rooms, woven: 0 });
+        game.start(12);
+        run(&mut game, 1, Input { pulse: 1, ..Default::default() });
+        run(&mut game, 30, Input { move_y: 0.8, ..Default::default() });
+        snap(&mut game, &format!("nook{}", cut as u8))?;
+    }
+    let mut game = Game::new(None);
+    game.save.scraps = 0b01_1111;
+    game.start(12);
+    for (x, y, frames) in [(1.0, 0.0, 20), (0.0, 1.0, 70), (-1.0, 0.0, 45)] {
+        run(&mut game, frames, Input { move_x: x, move_y: y, ..Default::default() });
+    }
+    snap(&mut game, "scrap0")?;
+    run(&mut game, 240, Input::default());
+    snap(&mut game, "scrap1")?;
+    // Held, let go, and waiting on the title.
+    let tap = |game: &mut Game, i: Input| {
+        run(game, 1, i);
+        run(game, 1, Input::default());
+    };
+    tap(&mut game, Input { pause: 1, ..Default::default() });
+    tap(&mut game, Input { move_y: 1.0, ..Default::default() });
+    snap(&mut game, "held1")?;
+    tap(&mut game, Input { pulse: 1, ..Default::default() });
+    run(&mut game, 90, Input::default());
+    snap(&mut game, "title3")?;
+    // What a killing blow looks like: wait for the shears, and for the dark.
+    for (name, room, x) in [("killer0", 10, 0.0), ("killer1", 9, 0.0)] {
+        let mut game = Game::new(None);
+        game.start(room);
+        for _ in 0..60 * 60 {
+            run(&mut game, 1, Input { move_x: x, ..Default::default() });
+            if matches!(game.scene, Scene::Dying(_)) {
+                break;
+            }
+        }
+        run(&mut game, 14, Input::default());
+        snap(&mut game, name)?;
+    }
     // The boss halfway: aiming, then stuck with its cuts behind it.
     let mut game = Game::new(None);
     game.start(10);
@@ -196,7 +249,7 @@ fn shots(canvas: &mut WindowCanvas, dir: &str) -> Result<(), String> {
     let step = |n: i16, dx: i16| Sample { x: 200 + n * dx, y: 300 + (n * 7) % 200, flags: (n == 34) as u8 * PULSED };
     for dx in [6, 9, 11] {
         let path = (0..200).map(|n| step(n.min(60), dx)).collect();
-        game.save.recent.push(Life { rooms: vec![path; 4] });
+        game.save.recent.push(Life { rooms: vec![path; 4], woven: 0 });
     }
     game.start(2);
     run(&mut game, 80, Input { move_x: 0.8, ..Default::default() });
@@ -215,13 +268,13 @@ fn shots(canvas: &mut WindowCanvas, dir: &str) -> Result<(), String> {
     let mut synth = game_core::audio::Synth::new();
     let mut pcm = vec![0i16; SAMPLE_RATE as usize * 2 * 4];
     synth.render(&mut pcm);
-    for s in [Step, Dash, Pulse, Kill, Hurt, Mote, Alert, Aim, Fire, Plate, Seam, Clash, Bell, Strike, Catch, Breath, Death] {
+    for s in [Step, Dash, Pulse, Kill, Hurt, Mote, Alert, Aim, Fire, Plate, Seam, Clash, Bell, Strike, Catch, Breath, Heart, Hum(0), Hum(1), Hum(2), Hum(3), Death] {
         synth.play(s, 0.0);
         let mut part = vec![0i16; SAMPLE_RATE as usize * 2 / 3];
         synth.render(&mut part);
         pcm.extend(part);
     }
-    (synth.danger, synth.light) = (1.0, 0.15);
+    synth.danger = 1.0;
     let mut part = vec![0i16; SAMPLE_RATE as usize * 2 * 4];
     synth.render(&mut part);
     pcm.extend(part);
@@ -298,6 +351,8 @@ fn main() -> Result<(), String> {
     let path = save_path();
     let saved = path.as_ref().and_then(|p| std::fs::read(p).ok());
     let mut game = Game::new(saved.as_deref());
+    // Looking around while building must not touch a real life.
+    let path = path.filter(|_| args.len() < 2);
     // `--room N` jumps ahead while building rooms.
     if args.get(1).map(String::as_str) == Some("--room") {
         game.cut = args.iter().any(|a| a == "--cut");
@@ -409,13 +464,19 @@ fn main() -> Result<(), String> {
         let dt = (now - last).as_secs_f32();
         last = now;
         game.update(dt, &read_input(&events.keyboard_state(), pad.as_ref(), &mut device));
-        if game.quit {
-            return Ok(());
-        }
         if std::mem::take(&mut game.save_dirty) {
             if let Some(Err(e)) = path.as_ref().map(|p| write_save(p, &game.save.to_bytes())) {
                 eprintln!("could not save: {e}");
             }
+        }
+        if game.quit {
+            return Ok(());
+        }
+        if let Some(p) = &mut pad {
+            let (slow, fast) = game.rumble();
+            let level = |v: f32| (v * 0.8 * 65535.0) as u16;
+            // Not every pad can. It stops by itself if we do.
+            let _ = p.set_rumble(level(slow), level(fast), 100);
         }
         if let Some(q) = &queue {
             feed(q, &mut game, &mut sound)?;

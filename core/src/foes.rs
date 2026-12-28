@@ -175,6 +175,20 @@ pub struct First {
     pub chain: u32,
 }
 
+/// What the First leaves behind: its last few seconds, over and over.
+pub struct Shade {
+    /// Where it was, 30 times a second, and whether it was dashing.
+    pub path: Vec<(f32, f32, bool)>,
+    /// Seconds into the path. Below zero it is gathering itself.
+    pub t: f32,
+}
+
+impl Shade {
+    pub fn at(&self) -> (f32, f32, bool) {
+        self.path[((self.t.max(0.0) * 30.0) as usize).min(self.path.len() - 1)]
+    }
+}
+
 pub const FIRST_HP: u32 = 14;
 
 impl First {

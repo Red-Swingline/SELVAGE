@@ -8,7 +8,7 @@ pub const RATE: u32 = 30;
 const MAX_SAMPLES: usize = RATE as usize * 60 * 10;
 const MAX_ROOMS: usize = 32;
 pub const MAX_RECENT: usize = 3;
-const MAGIC: &[u8; 4] = b"SLV3";
+const MAGIC: &[u8; 4] = b"SLV4";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sample {
@@ -21,6 +21,23 @@ pub struct Sample {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Life {
     pub rooms: Vec<Vec<Sample>>,
+    /// One bit for each room that was woven the other way.
+    pub woven: u32,
+}
+
+/// A life put down, to be picked up again at the door of the same room.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Run {
+    pub cut: bool,
+    pub room: u8,
+    pub spare: u8,
+    pub cap: f32,
+    pub light: f32,
+    pub ear: f32,
+    /// One bit for each room whose spool is gone.
+    pub taken: u32,
+    /// The rooms before this one, and how they are all woven.
+    pub life: Life,
 }
 
 impl Life {
@@ -61,6 +78,14 @@ pub struct Save {
     pub first: Option<Life>,
     /// Oldest first.
     pub recent: Vec<Life>,
+    /// One bit for each scrap of the story found.
+    pub scraps: u8,
+    /// Settings, as how much is taken away: sound out of 10, shaking out of 4,
+    /// and whether the controller stays still.
+    pub hush: u8,
+    pub calm: u8,
+    pub numb: bool,
+    pub run: Option<Run>,
 }
 
 fn checksum(b: &[u8]) -> u32 {
@@ -74,7 +99,10 @@ impl Reader<'_> {
         self.0 = rest;
         head.try_into().ok()
     }
-    fn life(&mut self) -> Option<Life> {
+    fn f32(&mut self) -> Option<f32> {
+        self.take().map(f32::from_le_bytes).filter(|v| v.is_finite())
+    }
+    fn life(&mut self, old: bool) -> Option<Life> {
         let [rooms] = self.take()?;
         if rooms as usize > MAX_ROOMS {
             return None;
@@ -92,6 +120,9 @@ impl Reader<'_> {
             }
             life.rooms.push(room);
         }
+        if !old {
+            life.woven = u32::from_le_bytes(self.take()?);
+        }
         Some(life)
     }
 }
@@ -105,7 +136,15 @@ impl Save {
         o.push(self.seen);
         o.push(self.first.is_some() as u8);
         o.push(self.recent.len() as u8);
-        for life in self.first.iter().chain(&self.recent) {
+        o.extend_from_slice(&[self.scraps, self.hush, self.calm, self.numb as u8, self.run.is_some() as u8]);
+        if let Some(r) = &self.run {
+            o.extend_from_slice(&[r.cut as u8, r.room, r.spare]);
+            for v in [r.cap, r.light, r.ear] {
+                o.extend_from_slice(&v.to_le_bytes());
+            }
+            o.extend_from_slice(&r.taken.to_le_bytes());
+        }
+        for life in self.first.iter().chain(&self.recent).chain(self.run.iter().map(|r| &r.life)) {
             o.push(life.rooms.len() as u8);
             for r in &life.rooms {
                 o.extend_from_slice(&(r.len() as u32).to_le_bytes());
@@ -115,6 +154,7 @@ impl Save {
                     o.push(s.flags);
                 }
             }
+            o.extend_from_slice(&life.woven.to_le_bytes());
         }
         let sum = checksum(&o);
         o.extend_from_slice(&sum.to_le_bytes());
@@ -131,7 +171,8 @@ impl Save {
         let magic = r.take::<4>()?;
         let oldest = &magic == b"SLV1";
         let old = oldest || &magic == b"SLV2";
-        if !old && &magic != MAGIC {
+        let before = old || &magic == b"SLV3";
+        if !before && &magic != MAGIC {
             return None;
         }
         let lives = u32::from_le_bytes(r.take()?);
@@ -141,12 +182,25 @@ impl Save {
         if recent as usize > MAX_RECENT {
             return None;
         }
-        let first = if has_first != 0 { Some(r.life()?) } else { None };
-        let mut recent = (0..recent).map(|_| r.life()).collect::<Option<Vec<_>>>()?;
+        let [scraps, hush, calm, numb, has_run] = if before { [0; 5] } else { r.take()? };
+        let mut run = None;
+        if has_run != 0 {
+            let [cut, room, spare] = r.take()?;
+            let (cap, light, ear) = (r.f32()?, r.f32()?, r.f32()?);
+            let taken = u32::from_le_bytes(r.take()?);
+            run = Some(Run { cut: cut != 0, room, spare, cap, light, ear, taken, life: Life::default() });
+        }
+        let first = if has_first != 0 { Some(r.life(before)?) } else { None };
+        let mut recent = (0..recent).map(|_| r.life(before)).collect::<Option<Vec<_>>>()?;
         if old {
             // They walked rooms that are somewhere else now.
             recent.clear();
         }
-        Some(Save { lives, wins, seen, first, recent })
+        if let Some(run) = &mut run {
+            run.life = r.life(before)?;
+        }
+        // A life that could not have been put down here is no life.
+        let run = run.filter(|r| (r.room as usize) < crate::rooms::ALL.len() && r.life.rooms.len() == r.room as usize && (1.0..=100.0).contains(&r.cap));
+        Some(Save { lives, wins, seen, first, recent, scraps, hush: hush.min(10), calm: calm.min(4), numb: numb != 0, run })
     }
 }

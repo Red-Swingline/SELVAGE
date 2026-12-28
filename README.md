@@ -5,7 +5,7 @@
 *You were part of something. You tore yourself loose.*
 
 A small, free horror game about a loose thread. The dark can be touched, your
-light is your life, and everyone you have been walks beside you. No
+light is your life, and whoever you were last time walks beside you. No
 tutorial. For PC and Nintendo Switch homebrew.
 
 ![Giant scissors line up and cut across the room](docs/shears.gif)
@@ -31,8 +31,8 @@ be a rather fun game.
 
 ## Playing
 
-You are a loose stitch in a cloth that is coming apart. It is dark. You get one
-life at a time.
+You are a loose stitch in a cloth that is coming apart. It is dark. You can fall
+four times before you start over; what you find can buy you more.
 
 | | Move | Dash | Pulse | Sneak | Pause |
 |---|---|---|---|---|---|
@@ -40,10 +40,11 @@ life at a time.
 | **PC gamepad** | Left stick | A | B / right trigger | LB / left trigger | Start |
 | **Switch** | Left stick / D-pad | A | B / ZR | L / ZL | + |
 
-Nothing in the game explains itself. Spoilers for the design are below.
+Pause to change sound, shaking and rumble (push the stick), or to leave: your life
+waits on the title screen. Nothing else explains itself. Spoilers are below.
 
     cargo run --release                 # play on PC
-    cargo run --release -- --room 5     # jump to a room (0-23); add --cut for that path
+    cargo run --release -- --room 5     # jump to a room (0-23, 24-31 for second layouts); add --cut for that path
     cargo test                          # rules, room checks, full playthroughs
     SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy cargo run --release -- --shots shots
     ./build-switch.sh                   # make selvage.nro (needs Docker)
@@ -73,12 +74,25 @@ Saves: `~/.local/share/selvage/save.bin` on PC, `/switch/selvage/save.bin` on Sw
   dark. **Mimics** pose as echoes, but their eyes are open.
 - **Echoes**: the last of you to come this way replays beside you, holds plates,
   cuts what it dashes through, and drops light where it died. Nothing
-  hears it. On CUT it is red, and holds a grudge.
+  hears it. On CUT it is red and thorned, and holds a grudge.
 - **The First** is your first life, kept forever, and fights in its rhythm. It
-  only bleeds when spent. Ending with CUT makes the winner the next First.
+  only bleeds when spent, and leaves its own echoes behind as it comes apart. Ending with CUT makes the winner the next First.
 - **A fall** resets the room and costs a quarter of your thread for good: the most
   light you can hold goes 100, 75, 50, 25. Whoever fell stays in that room as an
-  echo. The fourth fall is death, and death means room one.
+  echo. The fourth fall is death, and death means room one. Everything stops for
+  half a second first, so you can see what did it.
+- **Spools**, one in each of six rooms (the shears carry one), give a quarter
+  back. If you are whole, you carry it and it takes your next fall.
+- **Laced corners** in six rooms hold what really happened. Each needs two of you:
+  one on each mark at the same moment. The only way is to have stood there, and
+  fallen. Once read, a corner stays open.
+- **She listens.** Needless noise is counted, second by second, for the whole life.
+  From the twelfth room on, a loud life is followed, hummed to and ambushed; a
+  quiet one finds fewer things awake. The walls say which you are.
+- **The cloth changes.** Eight rooms have a second layout, reshuffled with every
+  death. Echoes only appear in the layout they walked.
+- **A life can be put down** and picked up at the door of the same room. Falls and
+  deaths are written down at once.
 - No upgrades. Every room must be passable alone; tests
   enforce it.
 

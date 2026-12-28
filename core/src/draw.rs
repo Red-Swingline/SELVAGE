@@ -4,7 +4,7 @@ use crate::font::{text, Style};
 use crate::gfx::{Color, Frame};
 use crate::life::PULSED;
 use crate::rooms::{self, at, COLS, ROWS, TILE, TOP};
-use crate::{length, Game, Scene, Voice, CUT_AT, FULL, QUARTER, HALF, HEIGHT, MEND_AT, PULSE_COST, PULSE_REACH, REACHED, TRAIL, WIDTH, FRAY, KNIT};
+use crate::{length, Game, Scene, Voice, CUT_AT, FULL, QUARTER, HALF, HEIGHT, MEND_AT, PULSE_COST, PULSE_REACH, HALT, ON_AT, READ, REACHED, TRAIL, WIDTH, FRAY, KNIT};
 use core::f32::consts::TAU;
 use libm::{cosf, sinf, expf};
 
@@ -83,6 +83,36 @@ fn draw_body(f: &mut Frame, b: &Body) {
     }
 }
 
+/// Whose side a past self is on, told by its outline as well as its colour:
+/// a soft ring for company, thorns for a grudge.
+fn halo(f: &mut Frame, x: f32, y: f32, t: f32, thorns: bool, c: Color) {
+    f.blend(false);
+    if thorns {
+        for i in 0..8 {
+            let a = i as f32 * TAU / 8.0 + sinf(t * 0.8) * 0.2;
+            let (cs, sn) = (cosf(a), sinf(a));
+            blade(f, x + cs * 25.0, y + sn * 25.0, a, 10.0, 3.2, c);
+        }
+    } else {
+        f.ring(x, y, 27.0 + sinf(t * 1.7) * 1.5, 3.0, c.alpha(c.3 * 0.7));
+    }
+}
+
+/// A bobbin of thread.
+fn bobbin(f: &mut Frame, x: f32, y: f32, s: f32, c: Color) {
+    f.blend(false);
+    let bar = |f: &mut Frame, w: f32, t: f32, b: f32, c: Color| {
+        f.quad([(x - w * s, y + t * s), (x + w * s, y + t * s), (x + w * s, y + b * s), (x - w * s, y + b * s)], [c; 4]);
+    };
+    bar(f, 11.0, -13.0, -9.0, WHITE.alpha(c.3));
+    bar(f, 11.0, 9.0, 13.0, WHITE.alpha(c.3));
+    bar(f, 8.0, -8.0, 8.0, c.mix(INK, 0.35));
+    for i in 0..4 {
+        let h = -6.0 + i as f32 * 4.0;
+        f.line((x - 8.0 * s, y + h * s), (x + 8.0 * s, y + (h + 2.0) * s), 1.3 * s, 1.3 * s, c, c);
+    }
+}
+
 fn blade(f: &mut Frame, x: f32, y: f32, angle: f32, long: f32, wide: f32, c: Color) {
     let (cs, sn) = (cosf(angle), sinf(angle));
     let p = |a: f32, b: f32| (x + a * cs - b * sn, y + a * sn + b * cs);
@@ -134,7 +164,8 @@ impl Game {
         let mut f = core::mem::take(&mut self.frame);
         f.clear();
         let t = self.time;
-        f.offset = (sinf(t * 91.0) * self.shake, cosf(t * 77.0) * self.shake);
+        let shake = self.shake * (1.0 - self.save.calm.min(4) as f32 / 4.0);
+        f.offset = (sinf(t * 91.0) * shake, cosf(t * 77.0) * shake);
         f.blend(false);
         let m = 60.0;
         f.quad([(-m, -m), (WIDTH + m, -m), (WIDTH + m, HEIGHT + m), (-m, HEIGHT + m)], [DARK; 4]);
@@ -149,7 +180,7 @@ impl Game {
         f.blend(false);
         let mut shade = self.fade * self.fade;
         if let Scene::Dying(t) = self.scene {
-            shade = ((t - if self.cap > 0.0 { 0.8 } else { 1.7 }) / 0.7).clamp(0.0, 1.0);
+            shade = ((t - HALT - if self.cap > 0.0 { 0.8 } else { 1.7 }) / 0.7).clamp(0.0, 1.0);
         }
         if self.paused {
             shade = shade.max(0.78);
@@ -159,12 +190,34 @@ impl Game {
         }
         if self.paused {
             let st = |size: f32, color: Color| Style { size, weight: size * 0.14, color, fray: 0.4, time: t };
-            text(&mut f, "HELD", WIDTH / 2.0, 250.0, &st(16.0, WHITE));
-            text(&mut f, "DASH TO GO ON", WIDTH / 2.0, 390.0, &st(6.0, GOLD));
+            text(&mut f, "HELD", WIDTH / 2.0, 150.0, &st(16.0, WHITE));
+            text(&mut f, "DASH TO GO ON", WIDTH / 2.0, 275.0, &st(6.0, GOLD));
             self.draw_controls(&mut f, 0.8);
-            text(&mut f, if self.scene == Scene::Title { "PULSE TO LEAVE" } else { "PULSE TO LET GO. THIS LIFE WILL NOT BE KEPT" }, WIDTH / 2.0, 440.0, &st(6.0, CORAL));
+            text(&mut f, if self.scene == Scene::Title { "PULSE TO LEAVE" } else { "PULSE TO LET GO. THIS LIFE WILL WAIT FOR YOU" }, WIDTH / 2.0, 325.0, &st(6.0, CORAL));
+            self.draw_settings(&mut f);
         }
         self.frame = f;
+    }
+
+    /// Sound, shaking and rumble, each a row of stitches.
+    fn draw_settings(&self, f: &mut Frame) {
+        let s = &self.save;
+        let rows = [("SOUND", 10 - s.hush.min(10), 10), ("SHAKING", 4 - s.calm.min(4), 4), ("RUMBLE", !s.numb as u8, 1)];
+        for (i, (word, on, most)) in rows.into_iter().enumerate() {
+            let y = 430.0 + i as f32 * 52.0;
+            let here = i == self.row;
+            let c = if here { GOLD } else { WHITE.alpha(0.55) };
+            text(f, word, 520.0, y, &Style { size: 5.0, weight: 1.2, color: c, fray: 0.2, time: self.time });
+            for k in 0..most {
+                let x = 640.0 + k as f32 * 22.0;
+                let lit = k < on;
+                f.line((x, y + 16.0), (x + 12.0, y + 4.0), if lit { 3.0 } else { 1.0 }, if lit { 3.0 } else { 1.0 }, c.alpha(c.3 * if lit { 1.0 } else { 0.4 }), c.alpha(c.3 * if lit { 1.0 } else { 0.4 }));
+            }
+            if here {
+                let x = 425.0 + sinf(self.time * 3.0) * 2.0;
+                f.quad([(x, y + 3.0), (x + 7.0, y + 10.0), (x, y + 17.0), (x - 7.0, y + 10.0)], [GOLD; 4]);
+            }
+        }
     }
 
     fn draw_player(&self, f: &mut Frame) {
@@ -229,7 +282,7 @@ impl Game {
     }
 
     fn draw_room(&self, f: &mut Frame) {
-        let def = &rooms::ALL[self.room];
+        let def = rooms::lay(self.place);
         let p = &self.p;
         let t = self.time;
         f.blend(true);
@@ -247,7 +300,9 @@ impl Game {
         // Words are woven into the cloth. Only a touch brings them up.
         let life = self.cut as usize * 2 + (self.save.lives >= 5) as usize;
         let (wx, wy) = at(def.words_at);
-        let words = def.words[life];
+        // The words are the room's own, however it is woven.
+        let words = rooms::ALL[self.room].words[life];
+        let words = if self.loud() || self.quiet() { rooms::overheard(self.room, self.loud()).unwrap_or(words) } else { words };
         let glow = self.lit[(def.words_at.1 as usize) * COLS + def.words_at.0 as usize];
         if glow > 0.03 && self.scene != Scene::Choice {
             // Longer lines wrap at the middle word.
@@ -303,6 +358,16 @@ impl Game {
                 let c = CORAL.mix(GOLD, gap);
                 f.line((x0, y), (x1, y + 6.0), 2.6, 1.4, c.alpha(v), c.alpha(v * 0.6));
             }
+        }
+        if let Some(n) = &def.nook {
+            self.draw_nook(f, n);
+        }
+        if let Some((x, y)) = self.spool {
+            let v = self.seen(x, y).max(self.faint(0.3));
+            let y = y + sinf(t * 1.9) * 3.0;
+            f.blend(true);
+            f.glow(x, y, 60.0 + 8.0 * sinf(t * 2.6), CORAL.mix(GOLD, 0.4).alpha(v * 0.6));
+            bobbin(f, x, y, 1.0, CORAL.mix(GOLD, 0.3).alpha(v));
         }
         if let (Some(e), true) = (def.exit, self.scene == Scene::Play) {
             let (x, y) = at(e);
@@ -398,6 +463,7 @@ impl Game {
             let v = self.faint(0.22) + 0.4 * self.seen(e.x, e.y) + if e.dash > 0.0 { 0.3 } else { 0.0 };
             f.blend(true);
             f.glow(e.x, e.y, 58.0, ghost.alpha(v * 0.45));
+            halo(f, e.x, e.y, t, self.cut, ghost.alpha(v));
             draw_body(
                 f,
                 &Body {
@@ -425,6 +491,9 @@ impl Game {
             let shudder = if m.warn > 0.0 { sinf(t * 90.0) * 4.0 } else { 0.0 };
             f.blend(true);
             f.glow(m.x, m.y, if awake { 80.0 } else { 58.0 }, c.alpha(v * 0.45));
+            if !awake {
+                halo(f, m.x, m.y, t, self.cut, c.alpha(v));
+            }
             draw_body(
                 f,
                 &Body {
@@ -446,6 +515,15 @@ impl Game {
             );
         }
 
+        for s in &self.shades {
+            let (x, y, rushing) = s.at();
+            let v = if s.t < 0.0 { 0.12 } else if rushing { 0.9 } else { 0.35 };
+            let c = if rushing { ALARM } else { PALE.mix(INK, 0.3) };
+            f.blend(true);
+            f.glow(x, y, 70.0, c.alpha(v * 0.5));
+            halo(f, x, y, t, true, c.alpha(v));
+            draw_body(f, &Body { x, y, dir: (1.0, 0.0), stretch: if rushing { 0.3 } else { 0.0 }, tilt: 0.0, look: (0.0, 0.0), open: 0.12, half: 18.0, edge: c, fill: c, level: 0.3, eyes: WHITE, alpha: v });
+        }
         if let Some(b) = &self.first {
             let (stretch, open, hot) = match b.mood {
                 Mood::Drift(_) => (0.0, 1.0, 0.0),
@@ -487,10 +565,16 @@ impl Game {
 
         self.draw_maw(f);
         self.draw_tide(f);
-        if !matches!(self.scene, Scene::Dying(_)) {
-            self.draw_player(f);
+        match self.scene {
+            Scene::Dying(t) if t < HALT => {
+                self.draw_player(f);
+                self.draw_killer(f, t / HALT);
+            }
+            Scene::Dying(_) => {}
+            _ => self.draw_player(f),
         }
         self.draw_sparks_and_waves(f);
+        self.draw_reading(f);
         if p.out && self.scene == Scene::Play {
             self.draw_watchers(f);
         }
@@ -501,6 +585,88 @@ impl Game {
             }
             if self.room == 0 {
                 self.draw_lesson(f);
+            }
+        }
+    }
+
+    /// The world stopped: a ring closes on whatever did it.
+    fn draw_killer(&self, f: &mut Frame, k: f32) {
+        let Some(by) = self.killer else { return };
+        let p = (self.p.x, self.p.y);
+        let r = 44.0 + 260.0 * (1.0 - k) * (1.0 - k) * (1.0 - k);
+        f.blend(true);
+        f.glow(by.0, by.1, 150.0, ALARM.alpha(0.35));
+        f.blend(false);
+        f.ring(by.0, by.1, r, 7.0, ALARM);
+        f.ring(by.0, by.1, r, 2.0, WHITE);
+        if length(by.0 - p.0, by.1 - p.1) > 50.0 {
+            f.line(by, p, 2.0, 0.6, ALARM.alpha(0.8), ALARM.alpha(0.3));
+        }
+    }
+
+    /// A corner laced shut, and the two places to be.
+    fn draw_nook(&self, f: &mut Frame, n: &rooms::Nook) {
+        let t = self.time;
+        let ghost = if self.cut { ECHO.mix(ALARM, 0.7) } else { ECHO };
+        let (x, y) = at(n.heart());
+        if !self.unlaced {
+            for (i, &seat) in n.seats.iter().enumerate() {
+                let (x, y) = at(seat);
+                let v = if self.sat[i] { 1.0 } else { self.seen(x, y).max(self.faint(0.2 + 0.05 * sinf(t * 1.6 + i as f32 * 3.1))) };
+                let c = if self.sat[i] { WHITE } else { ghost.mix(WHITE, 0.25) }.alpha(v);
+                // The outline of one of you, lying with its eyes shut.
+                let q = [(x - 19.0, y - 19.0), (x + 19.0, y - 19.0), (x + 19.0, y + 19.0), (x - 19.0, y + 19.0)];
+                for k in 0..4 {
+                    let (a, b) = (q[k], q[(k + 1) % 4]);
+                    let on = |k: f32| (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k);
+                    f.line(on(0.04), on(0.4), 1.6, 1.6, c, c);
+                    f.line(on(0.6), on(0.96), 1.6, 1.6, c, c);
+                }
+                for side in [-1.0, 1.0] {
+                    f.line((x + side * 7.0 - 4.0, y - 2.0), (x + side * 7.0 + 4.0, y - 2.0), 1.6, 1.6, c, c);
+                }
+            }
+            let l = n.laces();
+            let ((l, top), (r, b)) = (at((l.0, l.1)), at((l.0 + l.2, l.1 + l.3)));
+            // Drawn tighter where one of the two is already here.
+            let half = if self.sat[0] || self.sat[1] { 1.0 } else { 0.0 };
+            let v = self.seen(if n.left { r + 20.0 } else { l - 20.0 }, (top + b) / 2.0).max(self.faint(0.2)).max(half * 0.8);
+            let c = ghost.mix(WHITE, 0.2 + half * 0.5).alpha(v);
+            for i in 0..5 {
+                let (y0, y1) = (top + i as f32 * (b - top) / 5.0, top + (i as f32 + 1.0) * (b - top) / 5.0);
+                f.line((l + 3.0, y0), (r - 3.0, y1), 2.2, 1.4, c, c);
+                f.line((r - 3.0, y0), (l + 3.0, y1), 2.2, 1.4, c, c);
+            }
+        }
+        // A folded scrap, lit from inside.
+        let found = self.save.scraps >> n.scrap & 1 == 1;
+        let v = self.seen(x, y).max(if self.unlaced { 0.6 } else { self.faint(0.25) });
+        let y = y + sinf(t * 1.4) * 2.0;
+        f.blend(true);
+        f.glow(x, y, 56.0, if found { WHITE } else { ghost }.alpha(v * 0.4));
+        f.blend(false);
+        f.quad([(x - 10.0, y - 12.0), (x + 8.0, y - 14.0), (x + 11.0, y + 11.0), (x - 8.0, y + 13.0)], [WHITE.alpha(v), WHITE.mix(ghost, 0.3).alpha(v), WHITE.mix(ghost, 0.5).alpha(v), WHITE.alpha(v)]);
+        for i in 0..3 {
+            let h = y - 6.0 + i as f32 * 6.0;
+            f.line((x - 5.0, h), (x + 6.0, h - 1.0), 0.9, 0.9, INK.alpha(v), INK.alpha(v));
+        }
+    }
+
+    /// What was kept in the corner, across the middle of everything.
+    fn draw_reading(&self, f: &mut Frame) {
+        let Some((n, t)) = self.reading else { return };
+        let out = ((READ - t) / 1.0).clamp(0.0, 1.0);
+        f.blend(false);
+        let d = DARK.alpha(0.9 * out * (t / 0.5).min(1.0));
+        let e = d.alpha(0.0);
+        for (y0, y1, a, b) in [(225.0, 265.0, e, d), (265.0, 455.0, d, d), (455.0, 495.0, d, e)] {
+            f.quad([(0.0, y0), (WIDTH, y0), (WIDTH, y1), (0.0, y1)], [a, a, b, b]);
+        }
+        for (i, line) in rooms::SCRAPS[n].iter().enumerate() {
+            let a = ((t - 0.3 - i as f32 * 1.3) / 0.8).clamp(0.0, 1.0) * out;
+            if a > 0.0 {
+                let c = if i == 2 { GOLD } else { WHITE };
+                text(f, line, WIDTH / 2.0, 285.0 + i as f32 * 60.0, &Style { size: 7.0, weight: 1.3, color: c.alpha(a), fray: 0.3 + (1.0 - a) * 5.0, time: self.time });
             }
         }
     }
@@ -533,13 +699,25 @@ impl Game {
             }
             let shut = if gap { 1.0 } else { ((KNIT - fray) / 0.8).clamp(0.0, 1.0) };
             f.quad([(l, t), (r + 0.5, t), (r + 0.5, b + 0.5), (l, b + 0.5)], [void.alpha(0.96 * shut); 4]);
+            if !gone(col, row - 1) {
+                // The far side of the drop: cloth hanging down into nothing.
+                let k = v.max(self.faint(0.25)) * shut;
+                let (hi, lo) = (self.dye().mix(INK, 0.45).alpha(k), void.alpha(0.0));
+                f.quad([(l, t), (r + 0.5, t), (r + 0.5, t + 26.0), (l, t + 26.0)], [hi, hi, lo, lo]);
+                for i in 0..4 {
+                    let x = l + 4.0 + i as f32 * 8.0;
+                    let long = 17.0 + 11.0 * sinf(x * 1.3 + row as f32);
+                    let sway = sinf(self.time * 1.6 + x * 0.2) * 3.0;
+                    f.line((x, t), (x + sway, t + long), 1.3, 0.4, self.dye().alpha(k), self.dye().alpha(0.0));
+                }
+            }
             for (dx, dy, a, z) in [(0, -1, (l, t), (r, t)), (0, 1, (l, b), (r, b)), (-1, 0, (l, t), (l, b)), (1, 0, (r, t), (r, b))] {
                 if gone(col + dx, row + dy) {
                     continue;
                 }
                 let c = CORAL.mix(self.dye(), 0.35);
-                let v = v.max(self.faint(0.1)) * shut;
-                f.line(a, z, 1.2, 1.2, c.alpha(v), c.alpha(v));
+                let v = v.max(self.faint(0.3)) * shut;
+                f.line(a, z, 2.2, 2.2, c.alpha(v), c.alpha(v));
                 // Loose ends, stirring over nothing.
                 for k in 0..3 {
                     let k = (k as f32 + 0.5) / 3.0;
@@ -726,6 +904,10 @@ impl Game {
             let c = if spend { hot.mix(WHITE, 0.45) } else { hot };
             let c = c.alpha(0.25 + 0.65 * ember);
             f.line(at(a), at(b.min(light)), 2.4, 2.4, c, c);
+        }
+        for i in 0..self.spare {
+            // Spools in hand. The next fall takes one of these instead.
+            bobbin(f, left + full + 34.0 + i as f32 * 26.0, y, 0.75, CORAL.mix(GOLD, 0.3));
         }
         // The end this life has been cut to.
         if self.cap < FULL {
@@ -953,6 +1135,17 @@ impl Game {
             text(f, word, spot.0, spot.1 + 66.0, &st);
         }
 
+        if let Some(r) = &self.save.run {
+            // A life put down. It has kept your place.
+            let c = if r.cut { ALARM } else { GOLD }.mix(WHITE, 0.45);
+            let d = length(self.p.x - ON_AT.0, self.p.y - ON_AT.1);
+            let v = 0.6 + 0.4 * (1.0 - d / 330.0).clamp(0.0, 1.0);
+            self.seam(f, ON_AT.0, ON_AT.1, c, v);
+            let st = Style { size: 6.0, weight: 1.3, color: c.alpha(v), fray: 0.3, time: t };
+            text(f, "GO", ON_AT.0 - 52.0, ON_AT.1 - 12.0, &st);
+            text(f, "ON", ON_AT.0 + 52.0, ON_AT.1 - 12.0, &st);
+        }
+
         // Lives so far, counted the way prisoners do.
         let n = self.save.lives.min(100);
         for i in 0..n {
@@ -974,6 +1167,12 @@ impl Game {
             let c = if i < 2 { GOLD } else { ALARM };
             let c = if self.save.seen >> i & 1 == 1 { c } else { WHITE.alpha(0.13) };
             f.quad([(x, 380.0), (x + 6.0, 390.0), (x, 400.0), (x - 6.0, 390.0)], [c; 4]);
+        }
+        // And one stitch for each scrap of what happened.
+        for i in 0..rooms::SCRAPS.len() {
+            let x = WIDTH / 2.0 + (i as f32 - 2.5) * 18.0;
+            let c = if self.save.scraps >> i & 1 == 1 { ECHO.mix(WHITE, 0.3) } else { WHITE.alpha(0.1) };
+            f.line((x - 4.0, 411.0), (x + 4.0, 411.0), 2.0, 2.0, c, c);
         }
         self.draw_controls(f, 0.62);
         self.draw_player(f);
@@ -1006,8 +1205,9 @@ impl Game {
     /// In the first room: the next thing to try, over your head.
     fn draw_lesson(&self, f: &mut Frame) {
         let glowing = self.learned.1 > 0.0;
-        let Some(k) = (if glowing { Some(self.learned.0) } else { self.lesson() }) else { return };
-        let v = if glowing { (self.learned.1 / 0.3).min(1.0) } else { (-self.learned.1 / 0.3).clamp(0.0, 1.0).min((self.room_time - 0.4).clamp(0.0, 1.0)) };
+        let brink = self.brink() && !glowing;
+        let Some(k) = (if glowing { Some(self.learned.0) } else if brink { Some(1) } else { self.lesson() }) else { return };
+        let v = if brink { 1.0 } else if glowing { (self.learned.1 / 0.3).min(1.0) } else { (-self.learned.1 / 0.3).clamp(0.0, 1.0).min((self.room_time - 0.4).clamp(0.0, 1.0)) };
         let cap = self.caps()[k];
         let wide = button_wide(cap, WORDS[k]);
         let x = (self.p.x - wide / 2.0).clamp(24.0, WIDTH - 24.0 - wide);

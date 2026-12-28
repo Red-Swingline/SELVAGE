@@ -22,5 +22,6 @@ void game_update(Game *game, float dt, const GameInput *input);
 void game_draw(Game *game, GameFrame *out);
 void game_art(uint32_t id, void (*load)(const uint8_t *rgba, uint32_t w, uint32_t h));
 void game_audio(Game *game, int16_t *out, size_t frames); // 48 kHz stereo
+void game_rumble(const Game *game, float *slow, float *fast); // each 0 to 1
 uint32_t game_quit(const Game *game);
 void game_save(Game *game, void (*write)(const uint8_t *bytes, size_t len));
