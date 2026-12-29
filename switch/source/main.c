@@ -152,6 +152,11 @@ int main(int argc, char **argv) {
     if (!save) save = read_file(SIDE, &len);
     Game *game = game_new(save, len);
     free(save);
+    uint64_t language = 0; // a short code such as "es-419", packed into 8 bytes
+    if (R_SUCCEEDED(setInitialize())) {
+        if (R_SUCCEEDED(setGetSystemLanguage(&language))) game_speak(game, (const uint8_t *)&language, sizeof language);
+        setExit();
+    }
 
     // Sound is optional: play on without it if the device won't open.
     SDL_AudioDeviceID dev = 0;

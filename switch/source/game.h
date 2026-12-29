@@ -18,6 +18,7 @@ typedef struct {
 
 Game *game_new(const uint8_t *save, size_t len); // save may be NULL
 void game_free(Game *game);
+void game_speak(Game *game, const uint8_t *code, size_t len); // the system's language, such as "es-419"
 void game_update(Game *game, float dt, const GameInput *input);
 void game_draw(Game *game, GameFrame *out);
 void game_art(uint32_t id, void (*load)(const uint8_t *rgba, uint32_t w, uint32_t h));

@@ -37,12 +37,37 @@ fn strokes(c: char) -> &'static str {
         '-' => "02 22",
         '+' => "02 22|10 14",
         '?' => "00 10 21 12 13|14 15",
+        '¿' => "25 15 04 13 12|11 10",
         _ => "",
     }
 }
 
+/// A letter and the mark it wears, in pegs. Marks sit above the board, or hang
+/// below it.
+fn dressed(c: char) -> (char, &'static [&'static [(f32, f32)]]) {
+    let letter = match c {
+        'Á' | 'À' | 'Â' | 'Ã' | 'Ä' => 'A',
+        'É' | 'È' | 'Ê' | 'Ë' => 'E',
+        'Í' | 'Ì' | 'Î' | 'Ï' => 'I',
+        'Ó' | 'Ò' | 'Ô' | 'Õ' | 'Ö' => 'O',
+        'Ú' | 'Ù' | 'Û' | 'Ü' => 'U',
+        'Ñ' => 'N',
+        'Ç' => 'C',
+        _ => return (c, &[]),
+    };
+    let mark: &[&[(f32, f32)]] = match c {
+        'Á' | 'É' | 'Í' | 'Ó' | 'Ú' => &[&[(0.7, -0.6), (1.5, -1.5)]],
+        'À' | 'È' | 'Ì' | 'Ò' | 'Ù' => &[&[(0.5, -1.5), (1.3, -0.6)]],
+        'Â' | 'Ê' | 'Î' | 'Ô' | 'Û' => &[&[(0.2, -0.6), (1.0, -1.5), (1.8, -0.6)]],
+        'Ã' | 'Õ' | 'Ñ' => &[&[(0.0, -0.7), (0.6, -1.3), (1.4, -0.7), (2.0, -1.3)]],
+        'Ç' => &[&[(1.0, 4.0), (1.3, 4.8), (0.6, 5.4)]],
+        _ => &[&[(0.4, -0.6), (0.4, -1.3)], &[(1.6, -0.6), (1.6, -1.3)]],
+    };
+    (letter, mark)
+}
+
 pub fn supported(c: char) -> bool {
-    c == ' ' || !strokes(c).is_empty()
+    c == ' ' || !strokes(dressed(c).0).is_empty()
 }
 
 pub struct Style {
@@ -61,14 +86,14 @@ pub fn text(f: &mut Frame, s: &str, cx: f32, y: f32, st: &Style) {
     let mut x = cx - (s.chars().count() as f32 * advance - st.size * 1.1) / 2.0;
     let mut seed = 0.0;
     for ch in s.chars() {
-        for run in strokes(ch).split('|') {
+        let (letter, mark) = dressed(ch);
+        let mut stitch = |pegs: &mut dyn Iterator<Item = (f32, f32)>| {
             let mut last: Option<(f32, f32)> = None;
-            for peg in run.split(' ').filter(|p| p.len() == 2) {
-                let b = peg.as_bytes();
+            for (px, py) in pegs {
                 seed += 1.7;
                 let p = (
-                    x + (b[0] - b'0') as f32 * st.size + sinf(st.time * 1.3 + seed) * st.fray,
-                    y + (b[1] - b'0') as f32 * st.size + sinf(st.time * 1.7 + seed * 2.1) * st.fray,
+                    x + px * st.size + sinf(st.time * 1.3 + seed) * st.fray,
+                    y + py * st.size + sinf(st.time * 1.7 + seed * 2.1) * st.fray,
                 );
                 if let Some(q) = last {
                     // Leave a gap at each peg so strokes read as stitches.
@@ -79,6 +104,12 @@ pub fn text(f: &mut Frame, s: &str, cx: f32, y: f32, st: &Style) {
                 }
                 last = Some(p);
             }
+        };
+        for run in strokes(letter).split('|') {
+            stitch(&mut run.split(' ').map(str::as_bytes).filter(|b| b.len() == 2).map(|b| ((b[0] - b'0') as f32, (b[1] - b'0') as f32)));
+        }
+        for run in mark {
+            stitch(&mut run.iter().copied());
         }
         x += advance;
     }

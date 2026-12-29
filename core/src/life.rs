@@ -85,6 +85,8 @@ pub struct Save {
     pub hush: u8,
     pub calm: u8,
     pub numb: bool,
+    /// The language chosen, counted from 1. 0 follows the system.
+    pub tongue: u8,
     pub run: Option<Run>,
 }
 
@@ -136,7 +138,7 @@ impl Save {
         o.push(self.seen);
         o.push(self.first.is_some() as u8);
         o.push(self.recent.len() as u8);
-        o.extend_from_slice(&[self.scraps, self.hush, self.calm, self.numb as u8, self.run.is_some() as u8]);
+        o.extend_from_slice(&[self.scraps, self.hush, self.calm, self.numb as u8 | self.tongue << 1, self.run.is_some() as u8]);
         if let Some(r) = &self.run {
             o.extend_from_slice(&[r.cut as u8, r.room, r.spare]);
             for v in [r.cap, r.light, r.ear] {
@@ -182,6 +184,7 @@ impl Save {
         if recent as usize > MAX_RECENT {
             return None;
         }
+        // The lowest bit is the rumble, the rest the language.
         let [scraps, hush, calm, numb, has_run] = if before { [0; 5] } else { r.take()? };
         let mut run = None;
         if has_run != 0 {
@@ -201,6 +204,6 @@ impl Save {
         }
         // A life that could not have been put down here is no life.
         let run = run.filter(|r| (r.room as usize) < crate::rooms::ALL.len() && r.life.rooms.len() == r.room as usize && (1.0..=100.0).contains(&r.cap));
-        Some(Save { lives, wins, seen, first, recent, scraps, hush: hush.min(10), calm: calm.min(4), numb: numb != 0, run })
+        Some(Save { lives, wins, seen, first, recent, scraps, hush: hush.min(10), calm: calm.min(4), numb: numb & 1 != 0, tongue: if (numb >> 1) as usize <= crate::tongue::NAMES.len() { numb >> 1 } else { 0 }, run })
     }
 }

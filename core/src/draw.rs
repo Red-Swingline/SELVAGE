@@ -120,11 +120,22 @@ fn blade(f: &mut Frame, x: f32, y: f32, angle: f32, long: f32, wide: f32, c: Col
     f.quad([p(-long * 0.35, 0.0), p(long * 0.1, -wide), p(long, 0.0), p(long * 0.1, wide)], [dim, dim, c, c]);
 }
 
-const WORDS: [&str; 5] = ["MOVE", "DASH", "PULSE", "SNEAK", "PAUSE"];
+pub(crate) const ENDINGS: [[&str; 5]; 4] = [
+    // Came to mend, and mended.
+    ["YOU LIE DOWN WHERE THE TEAR BEGAN", "THE FIRST LIES DOWN BESIDE YOU", "THE LOOM STARTS UP AGAIN", "SHE HUMS WHILE SHE WORKS", "SOMETHING WARM IS SLEEPING IN THE CLOTH"],
+    // Came to mend, and cut.
+    ["YOU CAME ALL THIS WAY TO HELP", "THEN YOU SAW HOW WELL IT FIT YOUR HAND", "THE FIRST DOES NOT LOOK SURPRISED", "IT CAME HERE TO HELP ONCE TOO", "SOMEWHERE A LOOSE STITCH WAKES"],
+    // Came to cut, and mended.
+    ["YOU PUT THE BLADE DOWN", "IT TAKES A LONG TIME TO LET GO OF IT", "ONE BY ONE THE ECHOES CLOSE THEIR EYES", "NO ONE SAYS YOU ARE FORGIVEN", "BUT SOMEONE HAS KEPT YOUR PLACE"],
+    // Came to cut, and cut.
+    ["THE LAST THREAD MAKES NO SOUND", "THERE IS NO CLOTH. THERE IS NO OUTSIDE", "THERE IS A LIGHT, FAR OFF", "IT IS SMALL AND IT IS COMING CLOSER", "IT HAS YOUR EYES"],
+];
+
+pub(crate) const WORDS: [&str; 5] = ["MOVE", "DASH", "PULSE", "SNEAK", "PAUSE"];
 const PRINT: f32 = 3.6;
 
 fn wide(s: &str) -> f32 {
-    s.len() as f32 * PRINT * 3.1 - PRINT * 1.1
+    s.chars().count() as f32 * PRINT * 3.1 - PRINT * 1.1
 }
 
 fn button_wide(cap: &str, word: &str) -> f32 {
@@ -190,24 +201,29 @@ impl Game {
         }
         if self.paused {
             let st = |size: f32, color: Color| Style { size, weight: size * 0.14, color, fray: 0.4, time: t };
-            text(&mut f, "HELD", WIDTH / 2.0, 150.0, &st(16.0, WHITE));
-            text(&mut f, "DASH TO GO ON", WIDTH / 2.0, 275.0, &st(6.0, GOLD));
+            text(&mut f, self.say("HELD"), WIDTH / 2.0, 150.0, &st(16.0, WHITE));
+            text(&mut f, self.say("DASH TO GO ON"), WIDTH / 2.0, 275.0, &st(6.0, GOLD));
             self.draw_controls(&mut f, 0.8);
-            text(&mut f, if self.scene == Scene::Title { "PULSE TO LEAVE" } else { "PULSE TO LET GO. THIS LIFE WILL WAIT FOR YOU" }, WIDTH / 2.0, 325.0, &st(6.0, CORAL));
+            text(&mut f, self.say(if self.scene == Scene::Title { "PULSE TO LEAVE" } else { "PULSE TO LET GO. THIS LIFE WILL WAIT FOR YOU" }), WIDTH / 2.0, 325.0, &st(6.0, CORAL));
             self.draw_settings(&mut f);
         }
         self.frame = f;
     }
 
-    /// Sound, shaking and rumble, each a row of stitches.
+    /// Sound, shaking and rumble, each a row of stitches, and the language.
     fn draw_settings(&self, f: &mut Frame) {
         let s = &self.save;
-        let rows = [("SOUND", 10 - s.hush.min(10), 10), ("SHAKING", 4 - s.calm.min(4), 4), ("RUMBLE", !s.numb as u8, 1)];
+        let rows = [("SOUND", 10 - s.hush.min(10), 10), ("SHAKING", 4 - s.calm.min(4), 4), ("RUMBLE", !s.numb as u8, 1), ("LANGUAGE", 0, 0)];
         for (i, (word, on, most)) in rows.into_iter().enumerate() {
             let y = 430.0 + i as f32 * 52.0;
             let here = i == self.row;
             let c = if here { GOLD } else { WHITE.alpha(0.55) };
-            text(f, word, 520.0, y, &Style { size: 5.0, weight: 1.2, color: c, fray: 0.2, time: self.time });
+            let st = Style { size: 5.0, weight: 1.2, color: c, fray: 0.2, time: self.time };
+            text(f, self.say(word), 520.0, y, &st);
+            if most == 0 {
+                let name = crate::tongue::NAMES[self.tongue()];
+                text(f, name, 640.0 + (name.chars().count() as f32 * 3.1 - 1.1) * st.size / 2.0, y, &st);
+            }
             for k in 0..most {
                 let x = 640.0 + k as f32 * 22.0;
                 let lit = k < on;
@@ -302,11 +318,12 @@ impl Game {
         let (wx, wy) = at(def.words_at);
         // The words are the room's own, however it is woven.
         let words = rooms::ALL[self.room].words[life];
-        let words = if self.loud() || self.quiet() { rooms::overheard(self.room, self.loud()).unwrap_or(words) } else { words };
+        let words = self.say(if self.loud() || self.quiet() { rooms::overheard(self.room, self.loud()).unwrap_or(words) } else { words });
         let glow = self.lit[(def.words_at.1 as usize) * COLS + def.words_at.0 as usize];
         if glow > 0.03 && self.scene != Scene::Choice {
             // Longer lines wrap at the middle word.
-            let split = words.len() > 16;
+            let long = |s: &str| s.chars().count();
+            let split = long(words) > 16;
             let cut = if split {
                 let mid = words.len() / 2;
                 words.match_indices(' ').map(|(i, _)| i).min_by_key(|i| i.abs_diff(mid)).unwrap_or(words.len())
@@ -315,7 +332,8 @@ impl Game {
             };
             // Linger, and sit on a darker patch so the weave doesn't fight them.
             let show = libm::sqrtf(glow);
-            let half = (words.len().min(cut.max(words.len() - cut)) as f32 * 5.5 * 1.55) + 46.0;
+            let half = (long(&words[..cut]).max(long(&words[cut..])) as f32 * 5.5 * 1.55) + 46.0;
+            let wx = wx.clamp(half.min(WIDTH / 2.0), (WIDTH - half).max(WIDTH / 2.0));
             let (n, d) = (DARK.alpha(0.0), DARK.alpha(show * 0.88));
             for (x0, x1, c0, c1) in [
                 (wx - half, wx - half + 40.0, n, d),
@@ -386,7 +404,7 @@ impl Game {
             for (word, spot, c) in [("MEND", (10u8, 11u8), GOLD), ("CUT", (30, 11), ALARM)] {
                 let (x, y) = at(spot);
                 self.seam(f, x, y, c, a);
-                text(f, word, x, y - 92.0, &Style { size: 8.0, weight: 1.5, color: c.alpha(a), fray: 0.6, time: t });
+                text(f, self.say(word), x, y - 92.0, &Style { size: 8.0, weight: 1.5, color: c.alpha(a), fray: 0.6, time: t });
             }
         }
 
@@ -648,7 +666,7 @@ impl Game {
     /// On a mark: what it wants of you, and how far gone you are.
     fn draw_lie(&self, f: &mut Frame) {
         let (p, k) = (&self.p, (self.lying / crate::LIE).clamp(0.0, 1.0));
-        let (cap, word) = (self.caps()[3], "LIE DOWN");
+        let (cap, word) = (self.caps()[3], self.say("LIE DOWN"));
         let wide = button_wide(cap, word);
         let x = (p.x - wide / 2.0).clamp(24.0, WIDTH - 24.0 - wide);
         let y = if p.y < 120.0 { p.y + 48.0 } else { p.y - 70.0 };
@@ -722,7 +740,7 @@ impl Game {
             let a = ((t - 0.3 - i as f32 * 1.3) / 0.8).clamp(0.0, 1.0) * out;
             if a > 0.0 {
                 let c = if i == 2 { GOLD } else { WHITE };
-                text(f, line, WIDTH / 2.0, 285.0 + i as f32 * 60.0, &Style { size: 7.0, weight: 1.3, color: c.alpha(a), fray: 0.3 + (1.0 - a) * 5.0, time: self.time });
+                text(f, self.say(line), WIDTH / 2.0, 285.0 + i as f32 * 60.0, &Style { size: 7.0, weight: 1.3, color: c.alpha(a), fray: 0.3 + (1.0 - a) * 5.0, time: self.time });
             }
         }
     }
@@ -1188,7 +1206,7 @@ impl Game {
             let v = 0.55 + 0.45 * (1.0 - d / 330.0).clamp(0.0, 1.0);
             self.seam(f, spot.0, spot.1, c, v);
             let st = Style { size: 7.5, weight: 1.5, color: c.alpha(v), fray: if word == "CUT" { 1.6 } else { 0.3 }, time: t };
-            text(f, word, spot.0, spot.1 + 66.0, &st);
+            text(f, self.say(word), spot.0, spot.1 + 66.0, &st);
         }
 
         if let Some(r) = &self.save.run {
@@ -1198,8 +1216,11 @@ impl Game {
             let v = 0.6 + 0.4 * (1.0 - d / 330.0).clamp(0.0, 1.0);
             self.seam(f, ON_AT.0, ON_AT.1, c, v);
             let st = Style { size: 6.0, weight: 1.3, color: c.alpha(v), fray: 0.3, time: t };
-            text(f, "GO", ON_AT.0 - 52.0, ON_AT.1 - 12.0, &st);
-            text(f, "ON", ON_AT.0 + 52.0, ON_AT.1 - 12.0, &st);
+            for (word, side) in [("GO", -1.0), ("ON", 1.0)] {
+                let word = self.say(word);
+                let half = (word.chars().count() as f32 * 3.1 - 1.1) * st.size / 2.0;
+                text(f, word, ON_AT.0 + side * (36.7 + half), ON_AT.1 - 12.0, &st);
+            }
         }
 
         // Lives so far, counted the way prisoners do.
@@ -1249,12 +1270,13 @@ impl Game {
         let i = &self.last;
         let down = [length(i.move_x, i.move_y) > 0.2, i.dash != 0, i.pulse != 0, i.sneak != 0, i.pause != 0];
         let caps = self.caps();
+        let words = WORDS.map(|w| self.say(w));
         const BETWEEN: f32 = 38.0;
-        let total: f32 = (0..5).map(|k| button_wide(caps[k], WORDS[k])).sum::<f32>() + BETWEEN * 4.0;
+        let total: f32 = (0..5).map(|k| button_wide(caps[k], words[k])).sum::<f32>() + BETWEEN * 4.0;
         let mut x = (WIDTH - total) / 2.0;
         for k in 0..5 {
-            button(f, caps[k], WORDS[k], x, 684.0, down[k], v);
-            x += button_wide(caps[k], WORDS[k]) + BETWEEN;
+            button(f, caps[k], words[k], x, 684.0, down[k], v);
+            x += button_wide(caps[k], words[k]) + BETWEEN;
         }
     }
 
@@ -1264,28 +1286,18 @@ impl Game {
         let brink = self.brink() && !glowing;
         let Some(k) = (if glowing { Some(self.learned.0) } else if brink { Some(1) } else { self.lesson() }) else { return };
         let v = if brink { 1.0 } else if glowing { (self.learned.1 / 0.3).min(1.0) } else { (-self.learned.1 / 0.3).clamp(0.0, 1.0).min((self.room_time - 0.4).clamp(0.0, 1.0)) };
-        let cap = self.caps()[k];
-        let wide = button_wide(cap, WORDS[k]);
+        let (cap, word) = (self.caps()[k], self.say(WORDS[k]));
+        let wide = button_wide(cap, word);
         let x = (self.p.x - wide / 2.0).clamp(24.0, WIDTH - 24.0 - wide);
         // Below you when there is no room above.
         let y = if self.p.y < 120.0 { self.p.y + 48.0 } else { self.p.y - 70.0 } + sinf(self.time * 2.4) * 2.0;
         f.blend(false);
         f.quad([(x - 12.0, y - 14.0), (x + wide + 12.0, y - 14.0), (x + wide + 12.0, y + 29.0), (x - 12.0, y + 29.0)], [DARK.alpha(0.75 * v); 4]);
-        button(f, cap, WORDS[k], x, y, glowing, v);
+        button(f, cap, word, x, y, glowing, v);
     }
 
     fn draw_ending(&self, f: &mut Frame, mend: bool, t: f32) {
-        const LINES: [[&str; 5]; 4] = [
-            // Came to mend, and mended.
-            ["YOU LIE DOWN WHERE THE TEAR BEGAN", "THE FIRST LIES DOWN BESIDE YOU", "THE LOOM STARTS UP AGAIN", "SHE HUMS WHILE SHE WORKS", "SOMETHING WARM IS SLEEPING IN THE CLOTH"],
-            // Came to mend, and cut.
-            ["YOU CAME ALL THIS WAY TO HELP", "THEN YOU SAW HOW WELL IT FIT YOUR HAND", "THE FIRST DOES NOT LOOK SURPRISED", "IT CAME HERE TO HELP ONCE TOO", "SOMEWHERE A LOOSE STITCH WAKES"],
-            // Came to cut, and mended.
-            ["YOU PUT THE BLADE DOWN", "IT TAKES A LONG TIME TO LET GO OF IT", "ONE BY ONE THE ECHOES CLOSE THEIR EYES", "NO ONE SAYS YOU ARE FORGIVEN", "BUT SOMEONE HAS KEPT YOUR PLACE"],
-            // Came to cut, and cut.
-            ["THE LAST THREAD MAKES NO SOUND", "THERE IS NO CLOTH. THERE IS NO OUTSIDE", "THERE IS A LIGHT, FAR OFF", "IT IS SMALL AND IT IS COMING CLOSER", "IT HAS YOUR EYES"],
-        ];
-        let lines = &LINES[self.cut as usize * 2 + !mend as usize];
+        let lines = &ENDINGS[self.cut as usize * 2 + !mend as usize];
         let c = if mend { GOLD } else { ALARM };
         let centre = (WIDTH / 2.0, HEIGHT / 2.0);
         let soaked = |d: f32| (((t - 1.5) * 95.0 - d) / 260.0).clamp(0.0, 1.0);
@@ -1310,7 +1322,7 @@ impl Game {
             if a > 0.0 {
                 let color = if i == 4 { c } else { WHITE };
                 let st = Style { size: 7.0, weight: 1.3, color: color.alpha(a), fray: 0.4 + (1.0 - a) * 6.0, time: self.time };
-                text(f, line, centre.0, 205.0 + i as f32 * 66.0, &st);
+                text(f, self.say(line), centre.0, 205.0 + i as f32 * 66.0, &st);
             }
         }
         self.draw_sparks_and_waves(f);

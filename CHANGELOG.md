@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1 (2026-12-28)
+
+- Spanish, Brazilian Portuguese, French, German and Italian. The game follows the language of your Switch or PC, and you can change it on the pause screen.
+- No native speaker has checked the translations yet. If a line sounds wrong, please [open an issue](https://github.com/Red-Swingline/SELVAGE/issues) with a better one.
+- Your save from 0.5.0 carries over.
+
 ## 0.5.0 (2026-12-27)
 
 ### Falling and getting up

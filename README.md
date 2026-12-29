@@ -41,7 +41,7 @@ four times before you start over; what you find can buy you more.
 | **PC gamepad** | Left stick | A | B / right trigger | LB / left trigger | Start |
 | **Switch** | Left stick / D-pad | A | B / ZR | L / ZL | + |
 
-Pause to change sound, shaking and rumble (push the stick), or to leave: your life
+Pause to change sound, shaking, rumble and language (push the stick), or to leave: your life
 waits on the title screen. Nothing else explains itself. Spoilers are below.
 
     cargo run --release                 # play on PC

@@ -131,7 +131,7 @@ fn shots(canvas: &mut WindowCanvas, dir: &str) -> Result<(), String> {
         }
     };
     let go = Input { move_x: 1.0, ..Default::default() };
-    let mut game = Game::new(None);
+    let mut game = fresh();
     game.save.lives = 13;
     run(&mut game, 90, Input::default());
     snap(&mut game, "title")?;
@@ -143,7 +143,7 @@ fn shots(canvas: &mut WindowCanvas, dir: &str) -> Result<(), String> {
     run(&mut game, 1, Input { device: game_core::SWITCH, pause: 1, ..Default::default() });
     snap(&mut game, "held")?;
     for room in 0..game_core::rooms::LAYOUTS {
-        let mut game = Game::new(None);
+        let mut game = fresh();
         game.start(room);
         run(&mut game, 45, go);
         run(&mut game, 1, Input { pulse: 1, ..go });
@@ -153,7 +153,7 @@ fn shots(canvas: &mut WindowCanvas, dir: &str) -> Result<(), String> {
         snap(&mut game, &format!("room{room}b"))?;
     }
     // Caught by the dark, again and again, on a shorter thread each time.
-    let mut game = Game::new(None);
+    let mut game = fresh();
     game.start(9);
     for fall in 1..=3 {
         while !matches!(game.scene, game_core::Scene::Dying(_)) {
@@ -167,7 +167,7 @@ fn shots(canvas: &mut WindowCanvas, dir: &str) -> Result<(), String> {
     }
     // The first room, showing each button for each kind of controller.
     for device in 0..3 {
-        let mut game = Game::new(None);
+        let mut game = fresh();
         game.start(0);
         let hold = |i: Input| Input { device, ..i };
         let walk = Input { move_x: 0.5, ..Default::default() };
@@ -179,7 +179,7 @@ fn shots(canvas: &mut WindowCanvas, dir: &str) -> Result<(), String> {
         snap(&mut game, &format!("first{device}4"))?;
     }
     // The first hole, and the prompt before it.
-    let mut game = Game::new(None);
+    let mut game = fresh();
     game.start(0);
     for (x, y, frames) in [(0.0, 1.0, 118), (1.0, 0.0, 95), (0.0, -1.0, 118), (1.0, 0.0, 66), (0.0, 1.0, 9)] {
         run(&mut game, frames, Input { move_x: x, move_y: y, ..Default::default() });
@@ -188,7 +188,7 @@ fn shots(canvas: &mut WindowCanvas, dir: &str) -> Result<(), String> {
     // Two of you at a laced corner, then what is in it.
     let there = |x: f32, y: f32| Sample { x: (x * 32.0) as i16, y: (y * 32.0 + 8.0) as i16, flags: 0 };
     for cut in [false, true] {
-        let mut game = Game::new(None);
+        let mut game = fresh();
         game.cut = cut;
         let mut rooms = vec![Vec::new(); 12];
         rooms.push(vec![there(8.0, 4.0); 900]);
@@ -198,7 +198,7 @@ fn shots(canvas: &mut WindowCanvas, dir: &str) -> Result<(), String> {
         run(&mut game, 30, Input { move_y: 0.8, ..Default::default() });
         snap(&mut game, &format!("nook{}", cut as u8))?;
     }
-    let mut game = Game::new(None);
+    let mut game = fresh();
     game.save.scraps = 0b01_1111;
     game.start(12);
     for (x, y, frames) in [(1.0, 0.0, 20), (0.0, 1.0, 70), (-1.0, 0.0, 45)] {
@@ -209,19 +209,19 @@ fn shots(canvas: &mut WindowCanvas, dir: &str) -> Result<(), String> {
     snap(&mut game, "scrap1")?;
     // The clock, the song and the links, as they are first met.
     for (room, name, frames) in [(12, "linked", 60), (15, "clock", 100), (19, "song", 170)] {
-        let mut game = Game::new(None);
+        let mut game = fresh();
         game.start(room);
         run(&mut game, frames, Input { move_x: 0.12, ..Default::default() });
         snap(&mut game, name)?;
     }
-    let mut game = Game::new(None);
+    let mut game = fresh();
     game.start(5);
     run(&mut game, 1, Input { move_x: 1.0, ..Default::default() });
     run(&mut game, 8, Input { move_x: 1.0, ..Default::default() });
     run(&mut game, 44, Input { move_y: 1.0, ..Default::default() });
     run(&mut game, 60, Input { sneak: 1, device: game_core::SWITCH, ..Default::default() });
     snap(&mut game, "lie")?;
-    let mut game = Game::new(None);
+    let mut game = fresh();
     game.save.scraps = 0b01_1111;
     game.start(12);
     // Held, let go, and waiting on the title.
@@ -237,7 +237,7 @@ fn shots(canvas: &mut WindowCanvas, dir: &str) -> Result<(), String> {
     snap(&mut game, "title3")?;
     // What a killing blow looks like: wait for the shears, and for the dark.
     for (name, room, x) in [("killer0", 10, 0.0), ("killer1", 9, 0.0)] {
-        let mut game = Game::new(None);
+        let mut game = fresh();
         game.start(room);
         for _ in 0..60 * 60 {
             run(&mut game, 1, Input { move_x: x, ..Default::default() });
@@ -249,20 +249,20 @@ fn shots(canvas: &mut WindowCanvas, dir: &str) -> Result<(), String> {
         snap(&mut game, name)?;
     }
     // The boss halfway: aiming, then stuck with its cuts behind it.
-    let mut game = Game::new(None);
+    let mut game = fresh();
     game.start(10);
     for i in 0..5 {
         run(&mut game, 62, Input { move_x: [0.4, -0.3][i % 2], move_y: [0.8, -0.8][i % 2], ..Default::default() });
         snap(&mut game, &format!("maw{i}"))?;
     }
     for (name, frames) in [("dark1", 60 * 11), ("dark2", 60 * 18)] {
-        let mut game = Game::new(None);
+        let mut game = fresh();
         game.start(10);
         run(&mut game, frames, Input::default());
         snap(&mut game, name)?;
     }
     // Company, and how it ends.
-    let mut game = Game::new(None);
+    let mut game = fresh();
     let step = |n: i16, dx: i16| Sample { x: 200 + n * dx, y: 300 + (n * 7) % 200, flags: (n == 34) as u8 * PULSED };
     for dx in [6, 9, 11] {
         let path = (0..200).map(|n| step(n.min(60), dx)).collect();
@@ -329,6 +329,13 @@ fn feed(queue: &AudioQueue<i16>, game: &mut Game, buf: &mut Vec<i16>) -> Result<
     Ok(())
 }
 
+/// A new game for stills and tapes: in English unless `SELVAGE_LANG` says.
+fn fresh() -> Game {
+    let mut game = Game::new(None);
+    game.speak(std::env::var("SELVAGE_LANG").unwrap_or_default().as_bytes());
+    game
+}
+
 fn main() -> Result<(), String> {
     assert_eq!(size_of::<game_core::gfx::Vertex>(), size_of::<sys::SDL_Vertex>());
     let args: Vec<String> = std::env::args().collect();
@@ -368,6 +375,8 @@ fn main() -> Result<(), String> {
     let path = save_path();
     let saved = path.as_ref().and_then(|p| std::fs::read(p).ok());
     let mut game = Game::new(saved.as_deref());
+    let code = ["SELVAGE_LANG", "LC_ALL", "LC_MESSAGES", "LANG"].iter().filter_map(|k| std::env::var(k).ok()).find(|v| !v.is_empty());
+    game.speak(code.unwrap_or_default().as_bytes());
     // Looking around while building must not touch a real life.
     let path = path.filter(|_| args.len() < 2);
     // `--room N` jumps ahead while building rooms.
@@ -402,7 +411,7 @@ fn main() -> Result<(), String> {
         }
         let (mut art, mut sound) = (Painting::NONE, Vec::new());
         for pace in [1u32, 2].into_iter().cycle() {
-            let mut game = Game::new(None);
+            let mut game = fresh();
             game.cut = args.iter().any(|a| a == "--cut");
             game.show_hands = true;
             game.start(room);
@@ -434,7 +443,7 @@ fn main() -> Result<(), String> {
         let (room, dir, from, to, every) = (num(3)?, args.get(4).ok_or("where to?")?, num(5)?, num(6)?, num(7)?.max(1));
         let tape = std::fs::read_to_string(&args[2]).map_err(|e| e.to_string())?;
         let mut art = Painting::NONE;
-        let mut game = Game::new(None);
+        let mut game = fresh();
         game.cut = args.iter().any(|a| a == "--cut");
         game.show_hands = args.iter().any(|a| a == "--hands");
         game.start(room);

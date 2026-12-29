@@ -52,6 +52,14 @@ pub unsafe extern "C" fn game_new(save: *const u8, len: usize) -> *mut Game {
     Box::into_raw(Box::new(Game::new(save)))
 }
 
+/// The system's language, as a code such as `es-419`.
+/// # Safety
+/// `game` must come from `game_new`; `code` must point to `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn game_speak(game: *mut Game, code: *const u8, len: usize) {
+    (*game).speak(core::slice::from_raw_parts(code, len));
+}
+
 /// # Safety
 /// `game` must come from `game_new` and not have been freed.
 #[no_mangle]

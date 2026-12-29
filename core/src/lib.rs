@@ -12,6 +12,7 @@ pub mod gfx;
 mod grid;
 pub mod life;
 pub mod rooms;
+pub mod tongue;
 #[cfg(test)]
 mod tests;
 
@@ -230,6 +231,8 @@ pub struct Game {
     thud: (f32, f32),
     /// The setting under the cursor, and whether the stick is still leaning.
     row: usize,
+    /// The system's own language.
+    home: usize,
     leaning: bool,
     life: Life,
     flags: u8,
@@ -383,6 +386,7 @@ impl Game {
             beat: 0.0,
             thud: (0.0, 0.0),
             row: 0,
+            home: 0,
             leaning: false,
             life: Life::default(),
             flags: 0,
@@ -1042,16 +1046,20 @@ impl Game {
         let leaning = x.abs().max(y.abs()) > 0.5;
         if leaning && !self.leaning {
             if y.abs() > x.abs() {
-                self.row = (self.row + if y > 0.0 { 1 } else { 2 }) % 3;
+                self.row = (self.row + if y > 0.0 { 1 } else { 3 }) % 4;
             } else {
                 // Saved as what is taken away, so right means less of that.
                 let turn = |v: u8, most: u8| if x > 0.0 { v.saturating_sub(1) } else { (v + 1).min(most) };
                 match self.row {
                     0 => self.save.hush = turn(self.save.hush, 10),
                     1 => self.save.calm = turn(self.save.calm, 4),
-                    _ => {
+                    2 => {
                         self.save.numb = !self.save.numb;
                         self.thud = (0.7, 0.5);
+                    }
+                    _ => {
+                        let all = tongue::NAMES.len();
+                        self.save.tongue = ((self.tongue() + if x > 0.0 { 1 } else { all - 1 }) % all) as u8 + 1;
                     }
                 }
                 self.save_dirty = true;
@@ -1060,6 +1068,21 @@ impl Game {
         }
         self.leaning = leaning;
         self.thud = (self.thud.0 * 0.85, self.thud.1 * 0.85);
+    }
+
+    /// The system's language, as a code such as `es-419`. A choice made in the
+    /// settings wins over it.
+    pub fn speak(&mut self, code: &[u8]) {
+        self.home = tongue::from_code(code);
+    }
+
+    /// The language on screen, as an index into `tongue::NAMES`.
+    pub fn tongue(&self) -> usize {
+        (self.save.tongue as usize).checked_sub(1).unwrap_or(self.home)
+    }
+
+    fn say(&self, line: &'static str) -> &'static str {
+        tongue::say(self.tongue(), line)
     }
 
     /// How hard the controller should shake now, 0 to 1: the slow motor and the

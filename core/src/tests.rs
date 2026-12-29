@@ -1428,6 +1428,8 @@ fn settings_change_while_held_and_are_kept() {
     lean(&mut g, -1.0, 0.0);
     assert_eq!((g.save.hush, g.save.calm, g.save.numb, g.synth.level), (10, 1, true, 0.0));
     assert_eq!(g.rumble(), (0.0, 0.0));
+    // Past the language and round to the top again.
+    lean(&mut g, 0.0, 1.0);
     lean(&mut g, 0.0, 1.0);
     lean(&mut g, 1.0, 0.0);
     assert_eq!(g.save.hush, 9);
@@ -1588,4 +1590,73 @@ fn you_can_lie_down_on_a_mark_and_be_there_when_you_come_back() {
     g.cap = QUARTER;
     (g.p.x, g.p.y) = at(ALL[2].nook.as_ref().unwrap().seats[0]);
     assert!(!g.can_lie());
+}
+
+fn every_line() -> Vec<&'static str> {
+    let mut all: Vec<&str> = ALL.iter().flat_map(|r| r.words).collect();
+    all.extend((0..ALL.len()).flat_map(|r| [true, false].map(|l| rooms::overheard(r, l))).flatten());
+    all.extend(rooms::SCRAPS.iter().flatten().chain(crate::draw::ENDINGS.iter().flatten()).chain(&crate::draw::WORDS));
+    all.extend(["HELD", "DASH TO GO ON", "PULSE TO LEAVE", "PULSE TO LET GO. THIS LIFE WILL WAIT FOR YOU", "LIE DOWN"]);
+    all.extend(["SOUND", "SHAKING", "RUMBLE", "LANGUAGE", "MEND", "CUT", "GO", "ON"]);
+    all.retain(|l| !l.is_empty());
+    all
+}
+
+#[test]
+fn every_line_is_in_every_language_and_fits() {
+    let all = every_line();
+    for (i, (key, _)) in tongue::LINES.iter().enumerate() {
+        assert!(all.contains(key), "nothing says {key}");
+        assert!(tongue::LINES[..i].iter().all(|l| l.0 != *key), "{key} is there twice");
+    }
+    let long = |s: &str| s.chars().count();
+    for t in 1..tongue::NAMES.len() {
+        assert!(tongue::NAMES[t].chars().all(font::supported));
+        for line in &all {
+            assert!(tongue::LINES.iter().any(|l| l.0 == *line), "{line} is missing");
+            let said = tongue::say(t, line);
+            assert!(!said.is_empty() && said.trim() == said && said.chars().all(font::supported), "{said}");
+            assert_eq!(said.contains('?'), line.contains('?'), "{said}");
+        }
+        for w in ALL.iter().flat_map(|r| r.words).chain((0..ALL.len()).flat_map(|r| [true, false].map(|l| rooms::overheard(r, l))).flatten()) {
+            assert!(long(tongue::say(t, w)) <= 48, "{}", tongue::say(t, w));
+        }
+        for w in rooms::SCRAPS.iter().flatten().chain(crate::draw::ENDINGS.iter().flatten()) {
+            assert!(long(tongue::say(t, w)) as f32 * 7.0 * 3.1 < WIDTH - 60.0, "{}", tongue::say(t, w));
+        }
+        for w in ["SOUND", "SHAKING", "RUMBLE", "LANGUAGE"] {
+            assert!(long(tongue::say(t, w)) <= 10, "{}", tongue::say(t, w));
+        }
+        // The buttons are called the same thing wherever they are named.
+        for (line, k) in [("DASH TO GO ON", 1), ("PULSE TO LEAVE", 2), ("PULSE TO LET GO. THIS LIFE WILL WAIT FOR YOU", 2)] {
+            assert!(tongue::say(t, line).starts_with(tongue::say(t, crate::draw::WORDS[k])), "{line}");
+        }
+    }
+}
+
+#[test]
+fn the_language_follows_the_system_until_one_is_chosen() {
+    for (code, t) in [("es-419\0\0", 1), ("pt_BR.UTF-8", 2), ("fr-CA", 3), ("de", 4), ("IT", 5), ("en-US", 0), ("ja", 0), ("C", 0), ("", 0)] {
+        assert_eq!(tongue::from_code(code.as_bytes()), t, "{code}");
+    }
+    let mut g = Game::new(None);
+    g.speak(b"de_DE");
+    assert_eq!((g.tongue(), g.say("MEND")), (4, "FLICKEN"));
+    let lean = |g: &mut Game, x: f32, y: f32| {
+        g.update(FRAME, &Input { move_x: x, move_y: y, ..Input::default() });
+        g.update(FRAME, &Input::default());
+    };
+    g.paused = true;
+    lean(&mut g, 0.0, -1.0);
+    lean(&mut g, 1.0, 0.0);
+    assert_eq!(g.tongue(), 5);
+    lean(&mut g, 1.0, 0.0);
+    assert_eq!((g.tongue(), g.say("MEND")), (0, "MEND"));
+    g.save.numb = true;
+    let kept = Save::from_bytes(&g.save.to_bytes()).unwrap();
+    assert_eq!((kept.tongue, kept.numb), (1, true));
+    let mut again = Game::new(Some(&g.save.to_bytes()));
+    again.speak(b"fr");
+    assert_eq!(again.tongue(), 0);
+    lean(&mut again, 0.0, 0.0);
 }
